@@ -67,7 +67,7 @@ Vérifié dans Chromium le 07/12 (Inter, FreeSans, Carlito) : une ligne par
 bouton à 360, 375, 390 et 412 px, page Simulateur et popup couleur, jusqu'à
 « Utiliser mes choix (50) → » ; à 320 px, deux lignes (toléré). Avec une
 police très large (DejaVu Sans), les deux boutons passent sur deux lignes
-dès 10 essais à 360, 375 et 412 px.
+avec 12 essais ou plus à 360, 375 et 412 px.
 
 Chaque teinte appliquée sur un mur (`PRODUCT_APPLY`, handle = `article_sku`, à
 défaut `article_custom_sku`) est retenue dans l'ordre d'application ; une
