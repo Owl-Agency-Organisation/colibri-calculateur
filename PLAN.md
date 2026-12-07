@@ -524,8 +524,14 @@ Retours du 23/10 hors de ce lot :
 - [x] Export `pnpm wizart:export-peintures --complet` : toutes les teintes des
       familles de la popup couleur, sans plafond, doublons et exclusions dans
       le rapport ; mode échantillon inchangé
-- [ ] Lancer l'export complet depuis un environnement qui joint la Storefront
-      API (l'environnement distant de Claude Code ne la joint pas), puis
-      importer CSV et ZIP dans le PIM Wizart
-- [ ] Parcours sur le preview Vercel : page de test Simulateur et popup
-      couleur, ordinateur et mobile (iPhone avec encoche compris)
+- [x] Export complet lancé le 07/12 depuis Claude.ai avec le code du script
+      (`buildPaintCatalogue`, `toPaintRow`, `zipStore`), à partir des API
+      publiques de production de l'app (`/api/shopify/teintes` pour les
+      familles et l'ordre, `/api/embed/teintes` pour les hex) : 242 teintes,
+      0 exclusion, 0 doublon. Pas de branche `export/catalogue-complet`
+- [ ] Importer CSV et ZIP du catalogue complet dans le PIM Wizart
+- [x] Preview validé le 07/12 sur la boutique (script du preview injecté sur
+      `/pages/test-simulateur`, police du site Mona Sans) : barre au-dessus de
+      Wizart à 375 et 1280 px, plus de pastilles, boutons sur une ligne à
+      375 px (« Utiliser mes choix (50) → » : 155 px pour 157 disponibles),
+      le retour à la boutique ferme la surimpression. PR #55 mergée le 07/12
