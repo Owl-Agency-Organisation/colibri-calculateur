@@ -7,6 +7,50 @@ et ce projet adhère au [Semantic Versioning](https://semver.org/lang/fr/).
 
 ## [Non publié]
 
+### Simulateur : retours de Colibri du 23/11 (décision du 07/12)
+
+#### Modifié
+- **Barre Colibri en haut** de la surimpression, au-dessus de la zone Wizart,
+  sur ordinateur et sur mobile : séparation en bas de la barre, marge de
+  sécurité de l'encoche (`env(safe-area-inset-top)`) en haut. Wizart garde
+  `FILL_PARENT` dans la zone restante ; écran d'attente inchangé.
+- **Plus de « Vos essais » à l'écran** : libellé, pastilles et message de
+  barre vide retirés. La barre ne contient plus que le logo (640 px et plus),
+  le bouton de retour et « Utiliser… ». Libellé accessible de la barre :
+  « Barre Colibri : retour et choix ».
+- **Boutons sur une ligne sous 640 px** : toujours côte à côte, largeur
+  partagée selon les libellés, marge intérieure horizontale de 4 px (16 et
+  20 px au-dessus de 640 px), marge de la barre 12 px, hauteur minimale de
+  44 px gardée ; texte à 13 px sous 400 px. Une ligne par bouton de 360 à
+  412 px (Inter, vérifié dans Chromium), deux lignes tolérées à 320 px.
+- `/api/embed/teintes` n'est plus lu que pour le `type_produit` des
+  événements GA4 (couleur, image et nom ne servaient qu'aux pastilles).
+
+#### Inchangé
+- Liste des essais (ordre d'application, réapplication en dernier, 50 au
+  plus), libellés « Utiliser mon choix → » / « Utiliser mes choix (n) → »,
+  bouton désactivé tant que rien n'est appliqué, annonce aux lecteurs d'écran,
+  sélection envoyée au calculateur, événements GA4 et leur ordre. Réglages du
+  DepKit et version v1.1.3 non touchés.
+
+#### Ajouté
+- **Export Wizart du catalogue complet des teintes** :
+  `pnpm wizart:export-peintures --complet`. Toutes les teintes des familles de
+  la popup couleur (`selectionnerCollectionsTeintes`), sans échantillonnage
+  ni plafond, même mapping à 31 colonnes, mêmes aplats, `BRAND_NAME`
+  inchangé. Une teinte de plusieurs collections ne sort qu'une fois (première
+  dans l'ordre de la popup), doublons et exclusions listés dans le rapport.
+  Sorties `colibri-peintures-complet.{csv,md}` et
+  `colibri-peintures-complet-aplats.zip` (non versionnées). Mode échantillon
+  inchangé ; option inconnue refusée.
+
+#### Tests
+- `embed/colibri.test.ts` : barre avant la zone Wizart, plus de pastilles ni
+  de « Vos essais », styles ordinateur et mobile, liste, sélection et
+  événements GA4 inchangés (page Simulateur et popup couleur, faux navigateur).
+- `scripts/wizart/common.test.ts` : catalogue complet (sans plafond, doublons
+  dans l'ordre de la popup, exclusions, 31 colonnes, option `--complet`).
+
 ### Popup couleur : recherche de teintes par nom
 
 #### Ajouté

@@ -501,3 +501,31 @@ Retours du 23/10 hors de ce lot :
 - [ ] GA4 : filtre de trafic interne (`traffic_type = internal`) actif, et
       dimensions personnalisées des paramètres à créer (`origine`, `piece`,
       `type_produit`, `produit`, `sortie`, `arrivee`, `parcours_simulateur`…)
+
+## Simulateur : retours de Colibri du 23/11 (branche : `feat/simulateur-retours-23-11`)
+
+> Retours de Cédric (Colibri) du 23/11 sur la surimpression du simulateur
+> Wizart, et import du catalogue complet des teintes dans Wizart. Décisions de
+> Philippe du 07/12/2026. La fenêtre Wizart est une iframe cross-origin
+> (pim-client.wizart.ai) : seuls la barre (`embed/colibri.js`) et le script
+> d'export (`scripts/wizart/`) changent. Détail : `docs/EMBED_SHOPIFY.md`
+> (section « Simulateur ») et `scripts/wizart/README.md`.
+
+- [x] Barre Colibri au-dessus de la zone Wizart (ordinateur et mobile) :
+      séparation en bas, marge de l'encoche (`safe-area-inset-top`) en haut ;
+      Wizart garde `FILL_PARENT` dans la zone restante, écran d'attente inchangé
+- [x] Plus de « Vos essais » à l'écran : libellé, pastilles et message de
+      barre vide retirés ; libellé accessible « Barre Colibri : retour et
+      choix ». Liste des essais, libellés « Utiliser… », annonce, sélection et
+      événements GA4 inchangés ; `/api/embed/teintes` gardé pour `type_produit`
+- [x] Sous 640 px, boutons côte à côte sur une ligne dès 360 px (marge
+      intérieure réduite, texte à 13 px sous 400 px) ; vérifié à 320, 360, 375,
+      390 et 412 px dans Chromium (deux lignes à 320 px, toléré)
+- [x] Export `pnpm wizart:export-peintures --complet` : toutes les teintes des
+      familles de la popup couleur, sans plafond, doublons et exclusions dans
+      le rapport ; mode échantillon inchangé
+- [ ] Lancer l'export complet depuis un environnement qui joint la Storefront
+      API (l'environnement distant de Claude Code ne la joint pas), puis
+      importer CSV et ZIP dans le PIM Wizart
+- [ ] Parcours sur le preview Vercel : page de test Simulateur et popup
+      couleur, ordinateur et mobile (iPhone avec encoche compris)
