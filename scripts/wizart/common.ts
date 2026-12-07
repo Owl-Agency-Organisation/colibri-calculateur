@@ -203,6 +203,134 @@ export function buildPaintSample(
   return { rows, picksBeforeCap: interleaved.length, droppedByCap, duplicates };
 }
 
+// ─── Catalogue complet peinture (option --complet) ──────────────────────────
+
+/** Option de ligne de commande de l'export peintures. */
+export const PAINT_COMPLETE_FLAG = '--complet';
+
+/**
+ * Options de `export-peintures.ts` : `--complet` (catalogue complet), sinon
+ * échantillon (comportement par défaut, inchangé). Toute autre option est
+ * refusée : une faute de frappe ne doit pas lancer l'échantillon sans le dire.
+ */
+export function parsePaintExportArgs(args: readonly string[]): { complet: boolean } {
+  const unknown = args.filter((arg) => arg !== PAINT_COMPLETE_FLAG);
+  if (unknown.length > 0) {
+    throw new Error(`Option inconnue : ${unknown.join(' ')} (seule ${PAINT_COMPLETE_FLAG} est acceptée).`);
+  }
+  return { complet: args.includes(PAINT_COMPLETE_FLAG) };
+}
+
+export interface CatalogueProduct {
+  handle: string;
+  title: string;
+  /** Valeur brute du metafield `custom.code_hexadecimal` (absent : null). */
+  rawHex: string | null | undefined;
+  imageUrl: string | null;
+}
+
+/** Collection de teintes avec ses produits, dans l'ordre de la boutique. */
+export interface CatalogueCollection {
+  title: string;
+  handle: string;
+  products: CatalogueProduct[];
+}
+
+export interface CatalogueShade extends ShadeCandidate {
+  collectionTitle: string;
+}
+
+export interface CatalogueExclusion {
+  collectionTitle: string;
+  handle: string;
+  title: string;
+  reason: string;
+}
+
+export interface CatalogueDuplicate {
+  handle: string;
+  title: string;
+  /** Collection où le produit apparaît de nouveau (écarté). */
+  collectionTitle: string;
+  /** Collection où il a été retenu (la première dans l'ordre de la popup). */
+  keptIn: string;
+}
+
+export interface CatalogueCollectionCount {
+  title: string;
+  handle: string;
+  products: number;
+  exported: number;
+  duplicates: number;
+  excluded: number;
+}
+
+export interface CatalogueResult {
+  rows: CatalogueShade[];
+  duplicates: CatalogueDuplicate[];
+  exclusions: CatalogueExclusion[];
+  collections: CatalogueCollectionCount[];
+}
+
+/**
+ * Catalogue complet : toutes les teintes des collections reçues, sans
+ * échantillonnage ni plafond. Les collections sont prises dans l'ordre
+ * donné (celui de la popup couleur, `selectionnerCollectionsTeintes`), les
+ * produits dans l'ordre de la collection. Un handle n'est exporté qu'une fois
+ * (`unique_sku_id`) : la première collection le garde, les suivantes sont
+ * listées en doublons. Un produit sans hex exploitable est exclu (aucun
+ * aplat possible).
+ */
+export function buildPaintCatalogue(collections: readonly CatalogueCollection[]): CatalogueResult {
+  const keptIn = new Map<string, string>();
+  const rows: CatalogueShade[] = [];
+  const duplicates: CatalogueDuplicate[] = [];
+  const exclusions: CatalogueExclusion[] = [];
+  const counts: CatalogueCollectionCount[] = [];
+
+  for (const collection of collections) {
+    const count: CatalogueCollectionCount = {
+      title: collection.title,
+      handle: collection.handle,
+      products: collection.products.length,
+      exported: 0,
+      duplicates: 0,
+      excluded: 0,
+    };
+    for (const product of collection.products) {
+      const owner = keptIn.get(product.handle);
+      if (owner !== undefined) {
+        duplicates.push({ handle: product.handle, title: product.title, collectionTitle: collection.title, keptIn: owner });
+        count.duplicates++;
+        continue;
+      }
+      keptIn.set(product.handle, collection.title);
+      const hex = normalizeHex(product.rawHex);
+      if (!hex) {
+        exclusions.push({
+          collectionTitle: collection.title,
+          handle: product.handle,
+          title: product.title,
+          reason: product.rawHex ? `hex invalide « ${product.rawHex} »` : 'metafield custom.code_hexadecimal absent',
+        });
+        count.excluded++;
+        continue;
+      }
+      rows.push({
+        handle: product.handle,
+        title: product.title,
+        hex,
+        imageUrl: product.imageUrl,
+        collectionTitle: collection.title,
+      });
+      count.exported++;
+    }
+    counts.push(count);
+  }
+
+  return { rows, duplicates, exclusions, collections: counts };
+}
+
 // ─── CSV / Markdown ─────────────────────────────────────────────────────────
 
 /** Échappe une cellule CSV (RFC 4180) : guillemets si séparateur, guillemet ou saut de ligne. */
@@ -365,7 +493,8 @@ export function aplatFileName(handle: string): string {
   return `${handle}.png`;
 }
 
-export function toPaintRow(shade: SelectedShade): Record<PaintColumn, string> {
+/** Ligne du gabarit PAINT d'une teinte (échantillon ou catalogue complet). */
+export function toPaintRow(shade: CatalogueShade): Record<PaintColumn, string> {
   const row = Object.fromEntries(PAINT_COLUMNS.map((column) => [column, ''])) as Record<
     PaintColumn,
     string
