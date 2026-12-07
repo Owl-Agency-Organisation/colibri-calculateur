@@ -529,7 +529,9 @@ Retours du 23/10 hors de ce lot :
       publiques de production de l'app (`/api/shopify/teintes` pour les
       familles et l'ordre, `/api/embed/teintes` pour les hex) : 242 teintes,
       0 exclusion, 0 doublon. Pas de branche `export/catalogue-complet`
-- [ ] Importer CSV et ZIP du catalogue complet dans le PIM Wizart
+- [x] CSV et ZIP du catalogue complet importés dans le PIM Wizart le 07/12
+      (import n° 81043) : 242 lignes traitées, teintes déjà présentes
+      (échantillon d'octobre) ignorées par le PIM comme prévu, aucune erreur
 - [x] Preview validé le 07/12 sur la boutique (script du preview injecté sur
       `/pages/test-simulateur`, police du site Mona Sans) : barre au-dessus de
       Wizart à 375 et 1280 px, plus de pastilles, boutons sur une ligne à

@@ -43,7 +43,8 @@ et ce projet adhère au [Semantic Versioning](https://semver.org/lang/fr/).
   Sorties `colibri-peintures-complet.{csv,md}` et
   `colibri-peintures-complet-aplats.zip` (non versionnées). Mode échantillon
   inchangé ; option inconnue refusée.
-  Premier export complet le 07/12 : 242 teintes, 0 exclusion, 0 doublon.
+  Premier export complet le 07/12 : 242 teintes, 0 exclusion, 0 doublon ;
+  importé le même jour dans le PIM Wizart (import n° 81043, aucune erreur).
 
 #### Tests
 - `embed/colibri.test.ts` : barre avant la zone Wizart, plus de pastilles ni
