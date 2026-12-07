@@ -30,23 +30,44 @@ https://calculateur.colibripeinture.com/embed/colibri.js
 
 ### Simulateur : Wizart visualise, Colibri retient les teintes
 
-La surimpression (plein écran, au-dessus du site) contient deux parties :
+La surimpression (plein écran, au-dessus du site) contient deux parties,
+dans cet ordre sur ordinateur comme sur mobile :
 
-- en haut, la zone Wizart (DepKit v1.1.3 en `FILL_PARENT`, `locale: 'fr'`,
-  `showBackToWebsiteButton: true`, ouverture sur sa galerie depuis la page
-  Simulateur, dans l'intérieur du type de pièce (`openInRoom`) depuis la
-  popup couleur, sur une teinte avec `openWithProduct`) ;
-- en bas, la **barre Colibri**, toujours visible, aux couleurs du site (fond
-  `#F5F5F5`, séparation `#e3e2dc`, texte `#13302a`, logo du site sans fond,
-  masqué sous 640 px) : « Vos essais » (pastilles blanches des teintes et
-  papiers peints appliqués), le bouton de retour (« ← Retour à la boutique »
-  sur la page Simulateur, « ← Retour au calculateur » depuis la popup
-  couleur) et « Utiliser mon choix → » / « Utiliser mes choix (n) → »
-  (désactivé tant que rien n'est appliqué ; barre vide : « Appliquez une
-  teinte ou un papier peint sur un mur pour le retenir »). Lecteurs d'écran :
-  « Aucun essai retenu », « 1 essai retenu », « n essais retenus » ; la
-  surimpression s'annonce « Simulateur Colibri ». L'écran d'attente
-  (chargement du DepKit) porte le même bouton de retour.
+- en haut, la **barre Colibri**, toujours visible, aux couleurs du site (fond
+  `#F5F5F5`, séparation `#e3e2dc` **en bas** de la barre, texte `#13302a`,
+  marge de sécurité de l'encoche `env(safe-area-inset-top)` en haut) : le
+  logo du site sans fond (640 px et plus, masqué en dessous), le bouton de
+  retour (« ← Retour à la boutique » sur la page Simulateur, « ← Retour au
+  calculateur » depuis la popup couleur) et « Utiliser mon choix → » /
+  « Utiliser mes choix (n) → » (désactivé tant que rien n'est appliqué).
+  Rien d'autre : ni libellé « Vos essais », ni pastilles, ni message de barre
+  vide. Lecteurs d'écran : la barre s'annonce « Barre Colibri : retour et
+  choix », le nombre d'essais « Aucun essai retenu », « 1 essai retenu »,
+  « n essais retenus » ; la surimpression s'annonce « Simulateur Colibri » ;
+- dessous, la zone Wizart, qui occupe tout le reste (DepKit v1.1.3 en
+  `FILL_PARENT`, `locale: 'fr'`, `showBackToWebsiteButton: true`, ouverture
+  sur sa galerie depuis la page Simulateur, dans l'intérieur du type de pièce
+  (`openInRoom`) depuis la popup couleur, sur une teinte avec
+  `openWithProduct`). L'écran d'attente (chargement du DepKit), dans cette
+  zone, porte le même bouton de retour.
+
+**Barre en haut, sans pastilles** : décision du 07/12/2026, suite aux retours
+de Colibri du 23/11 sur la surimpression. Auparavant, la barre était en bas
+(séparation en haut, encoche du bas) et listait les essais (« Vos essais »,
+pastilles blanches avec rond de couleur ou vignette de papier peint). Les
+essais restent retenus exactement comme avant ; seul leur nombre est visible,
+dans le libellé du bouton « Utiliser… ».
+
+**Sous 640 px**, les deux boutons restent côte à côte et se partagent la
+largeur selon la longueur de leurs libellés (marge de la barre 12 px, écart
+8 px, marge intérieure horizontale des boutons 4 px au lieu de 16 et 20 px,
+hauteur minimale 44 px). Sous 400 px, leur texte passe de 14 et 15 px à
+13 px : c'est la seule façon de tenir sur une ligne à 360 px avec Inter.
+Vérifié dans Chromium le 07/12 (Inter, FreeSans, Carlito) : une ligne par
+bouton à 360, 375, 390 et 412 px, page Simulateur et popup couleur, jusqu'à
+« Utiliser mes choix (50) → » ; à 320 px, deux lignes (toléré). Avec une
+police très large (DejaVu Sans), les deux boutons passent sur deux lignes
+avec 12 essais ou plus à 360, 375 et 412 px.
 
 Chaque teinte appliquée sur un mur (`PRODUCT_APPLY`, handle = `article_sku`, à
 défaut `article_custom_sku`) est retenue dans l'ordre d'application ; une
@@ -60,7 +81,8 @@ de la barre. Le panier Wizart (`OPEN_IN_STORE`) n'est plus écouté.
 `integrationSettings.uploadPhoto` n'est jamais passé : le téléversement de
 photo reste ouvert à tous (valeur par défaut du DepKit).
 
-Couleur des pastilles : `GET /api/embed/teintes?handles=r1,r2` →
+Type des références (`type_produit` des événements GA4, section 4) :
+`GET /api/embed/teintes?handles=r1,r2` →
 `[{ handle, nom, hex, type, image, lien }]` (CORS limité à
 `https://www.colibripeinture.com` et à l'origine de l'app ; cache 5 min ;
 jamais de prix). Chaque référence est d'abord cherchée comme handle de teinte,
@@ -73,14 +95,13 @@ gardé en cache côté serveur (voir ci-dessous) :
 | Papier peint (`pp-montg-terracotta-le`) | `papier-peint` | « {Motif} {Coloris} » (« Montgolfières Terracotta », « Rayures bleues ») | `null` | image de la variante | fiche `…/products/{handle}?variant={id}` |
 | Inconnue | — absente de la réponse | | | | |
 
-La pastille d'une teinte montre un rond de couleur, celle d'un papier peint
-une vignette ronde de l'image (https seulement), cadrée sur le haut de
-l'image (`object-position: 50% 20%`) car les images de variante sont des mises
-en situation (fauteuil et sol en bas), puis le nom. Si rien
-n'arrive, la pastille affiche le nom seul : la barre ne bloque jamais la
-sortie. Un échec (réseau, erreur serveur) n'est pas mémorisé : la couleur est
-redemandée au prochain rendu de la barre. Admin API indisponible : les teintes
-sont renvoyées sans les papiers peints (réponse non mise en cache).
+Depuis le 07/12, le script ne lit plus que `type` (`papier-peint`, sinon
+`peinture`) : `nom`, `hex`, `image` et `lien` servaient aux pastilles, qui ne
+sont plus affichées. La route est inchangée. L'appel reste fait à chaque
+application, en un lot pour les références pas encore connues ; il ne bloque
+jamais la sortie. Un échec (réseau, erreur serveur) n'est pas mémorisé : le
+type est redemandé à l'application suivante. Admin API indisponible : les
+teintes sont renvoyées sans les papiers peints (réponse non mise en cache).
 
 ### Papiers peints dans le simulateur
 
@@ -347,13 +368,15 @@ lui-même n'envoie rien).
 | `simulateur_choix_utilise` | « Utiliser mon choix → » / « Utiliser mes choix (n) → » | `origine`, `nb_essais` |
 | `simulateur_ferme` | Fermeture sans utiliser de choix | `origine`, `sortie`, `nb_essais` |
 
-- `type_produit` vient de `/api/embed/teintes` (le même appel que la pastille
-  de la barre) : le script attend sa réponse, 4 s au plus ; référence
+- `type_produit` vient de `/api/embed/teintes` (appel gardé pour cela seul
+  depuis que la barre n'affiche plus de pastilles, 07/12) : le script attend
+  sa réponse, 4 s au plus ; référence
   inconnue de la boutique ou API muette : envoyé sans `type_produit`. Les
   événements partent toujours dans l'ordre des actions.
-- `rang_essai` : place de la référence dans « Vos essais » au moment de
-  l'application (une teinte réappliquée passe en dernier) ; de 1 à 50, le
-  maximum de la barre (l'app n'en garde que 12).
+- `rang_essai` : place de la référence dans la liste des essais retenus par
+  la barre au moment de l'application (une teinte réappliquée passe en
+  dernier) ; de 1 à 50, le maximum de la barre (l'app n'en garde que 12).
+  Inchangé depuis que la barre n'affiche plus cette liste (07/12).
 - `sortie` : `barre` (« ← Retour à la boutique » / « ← Retour au
   calculateur »), `wizart` (bouton retour de Wizart, `BACK_BUTTON_CLICK`) ou
   `chargement` (bouton de l'écran de chargement, ou simulateur impossible à
@@ -511,6 +534,8 @@ redéployer suffit aussi à masquer toutes les entrées vers le simulateur.
 3. Côté Wizart : la référence produit des teintes est le handle Shopify,
    celle des papiers peints le SKU de la variante « Lé »
    (`pnpm wizart:export-papiers-peints`, voir `scripts/wizart/README.md`).
+   Catalogue complet des teintes (toutes les familles de la popup couleur) :
+   `pnpm wizart:export-peintures --complet` (décision du 07/12).
    **Désactiver le panier Wizart dans le PIM** : Configuration → Web →
    « Shopping cart » désactivé. La sortie se fait uniquement par la barre
    Colibri ; sans cette désactivation, les boutons « Acheter » et le panier
@@ -520,6 +545,6 @@ redéployer suffit aussi à masquer toutes les entrées vers le simulateur.
 4. Tester avec le vrai simulateur : popup d'un mur (une teinte, plusieurs
    teintes, réapplication, fermeture), page Simulateur (ordinateur et mobile),
    bouton d'une fiche teinte. Papiers peints (une fois les 12 références
-   importées dans le PIM) : vignette dans la barre, arrivée avec teintes et
+   importées dans le PIM) : compteur du bouton « Utiliser… », arrivée avec teintes et
    papier peint, popup d'un mur avec un papier peint seul, bouton d'une fiche
    papier peint sur un coloris choisi (`?variant=`).

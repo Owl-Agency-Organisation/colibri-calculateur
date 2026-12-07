@@ -1,16 +1,24 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
+import { selectionnerCollectionsTeintes } from '@/lib/collectionsTeintes';
+
 import {
+  BRAND_NAME,
   PAINT_COLUMNS,
   PAINT_EXCLUDED_COLLECTIONS,
   aplatFileName,
+  buildPaintCatalogue,
   buildPaintSample,
   csvCell,
   normalizeHex,
   pickExtremesAndMedian,
   relativeLuminance,
   toCsv,
+  parsePaintExportArgs,
   toPaintRow,
+  type CatalogueCollection,
+  type CatalogueProduct,
   type CollectionShades,
   type ShadeCandidate,
 } from './common';
@@ -206,5 +214,106 @@ describe('CSV', () => {
     expect(header).toBe(PAINT_COLUMNS.join(','));
     expect(line.split(',')).toHaveLength(31);
     expect(csv.endsWith('\r\n')).toBe(true);
+  });
+});
+
+describe('export peintures — catalogue complet (--complet)', () => {
+  function produit(handle: string, rawHex: string | null = '#ABCDEF'): CatalogueProduct {
+    return { handle, title: `Teinte ${handle}`, rawHex, imageUrl: null };
+  }
+  function collection(title: string, products: CatalogueProduct[]): CatalogueCollection {
+    return { title, handle: title.toLowerCase().replace(/\s+/g, '-'), products };
+  }
+
+  it('option --complet lue, mode échantillon par défaut, option inconnue refusée', () => {
+    expect(parsePaintExportArgs([])).toEqual({ complet: false });
+    expect(parsePaintExportArgs(['--complet'])).toEqual({ complet: true });
+    expect(() => parsePaintExportArgs(['--complete'])).toThrow(/Option inconnue : --complete/);
+    expect(() => parsePaintExportArgs(['--complet', 'x'])).toThrow(/Option inconnue : x/);
+  });
+
+  it('toutes les teintes, sans échantillonnage ni plafond (bien au-delà de 3 par famille et de 45 au total)', () => {
+    const blancs = Array.from({ length: 40 }, (_, i) => produit(`blanc-${i}`, '#F0F0F0'));
+    const bleus = Array.from({ length: 30 }, (_, i) => produit(`bleu-${i}`, '#1A2B3C'));
+    const resultat = buildPaintCatalogue([collection('Les Blancs', blancs), collection('Les Bleus', bleus)]);
+    expect(resultat.rows).toHaveLength(70);
+    expect(resultat.rows.map((r) => r.handle)).toEqual([...blancs, ...bleus].map((p) => p.handle));
+    expect(resultat.collections.map((c) => [c.title, c.products, c.exported])).toEqual([
+      ['Les Blancs', 40, 40],
+      ['Les Bleus', 30, 30],
+    ]);
+  });
+
+  it('une teinte de plusieurs collections ne sort qu’une fois, dans la première selon l’ordre reçu ; doublons listés', () => {
+    const resultat = buildPaintCatalogue([
+      collection('Les Beiges', [produit('lin'), produit('sable')]),
+      collection('Les Blancs', [produit('lin'), produit('craie')]),
+      collection('Schmidt X Colibri', [produit('sable'), produit('schmidt-1')]),
+    ]);
+    expect(resultat.rows.map((r) => [r.handle, r.collectionTitle])).toEqual([
+      ['lin', 'Les Beiges'],
+      ['sable', 'Les Beiges'],
+      ['craie', 'Les Blancs'],
+      ['schmidt-1', 'Schmidt X Colibri'],
+    ]);
+    expect(resultat.duplicates).toEqual([
+      { handle: 'lin', title: 'Teinte lin', collectionTitle: 'Les Blancs', keptIn: 'Les Beiges' },
+      { handle: 'sable', title: 'Teinte sable', collectionTitle: 'Schmidt X Colibri', keptIn: 'Les Beiges' },
+    ]);
+    expect(resultat.collections.map((c) => c.duplicates)).toEqual([0, 1, 1]);
+    expect(new Set(resultat.rows.map((r) => r.handle)).size).toBe(resultat.rows.length);
+  });
+
+  it('ordre de la popup couleur : familles A→Z puis Schmidt X Colibri décident de la collection gardée', () => {
+    const boutique = [
+      collection('Schmidt X Colibri', [produit('commune')]),
+      collection('Les Verts', [produit('commune')]),
+      collection('Les Laques vertes', [produit('laque')]),
+      collection('Les Bleus', [produit('commune')]),
+      collection('Les Tendances', [produit('tendance')]),
+    ];
+    const resultat = buildPaintCatalogue(selectionnerCollectionsTeintes(boutique));
+    expect(resultat.collections.map((c) => c.title)).toEqual(['Les Bleus', 'Les Verts', 'Schmidt X Colibri']);
+    expect(resultat.rows.map((r) => [r.handle, r.collectionTitle])).toEqual([['commune', 'Les Bleus']]);
+    expect(resultat.duplicates.map((d) => d.collectionTitle)).toEqual(['Les Verts', 'Schmidt X Colibri']);
+  });
+
+  it('hex absent ou invalide : produit exclu avec sa raison, hex normalisé sinon', () => {
+    const resultat = buildPaintCatalogue([
+      collection('Les Gris', [produit('gris', 'a1b2c3'), produit('sans', null), produit('faux', 'gris')]),
+    ]);
+    expect(resultat.rows.map((r) => [r.handle, r.hex])).toEqual([['gris', '#A1B2C3']]);
+    expect(resultat.exclusions).toEqual([
+      { collectionTitle: 'Les Gris', handle: 'sans', title: 'Teinte sans', reason: 'metafield custom.code_hexadecimal absent' },
+      { collectionTitle: 'Les Gris', handle: 'faux', title: 'Teinte faux', reason: 'hex invalide « gris »' },
+    ]);
+    expect(resultat.collections[0]).toMatchObject({ products: 3, exported: 1, excluded: 2, duplicates: 0 });
+  });
+
+  it('même mapping par défaut à 31 colonnes et même BRAND_NAME que l’échantillon', () => {
+    const [ligne] = buildPaintCatalogue([collection('Les Bleus', [produit('bleu-nuit', '#1a2b3c')])]).rows;
+    const row = toPaintRow(ligne);
+    expect(BRAND_NAME).toBe('Colibri Peinture');
+    expect(row).toMatchObject({
+      brand_name: 'Colibri Peinture',
+      collection_name: 'Les Bleus',
+      unique_sku_id: 'bleu-nuit',
+      product_image: 'bleu-nuit',
+      color: '#1A2B3C',
+    });
+    expect(Object.keys(row)).toEqual([...PAINT_COLUMNS]);
+    expect(toCsv(PAINT_COLUMNS, [row]).split('\r\n')[1].split(',')).toHaveLength(31);
+  });
+
+  it('sorties distinctes de l’échantillon, non versionnées (scripts/wizart/out/ ignoré)', () => {
+    const script = readFileSync(new URL('./export-peintures.ts', import.meta.url), 'utf8');
+    expect(script).toContain("'colibri-peintures-complet.csv'");
+    expect(script).toContain("'colibri-peintures-complet.md'");
+    expect(script).toContain("'colibri-peintures-complet-aplats.zip'");
+    // Mode échantillon inchangé
+    expect(script).toContain("'colibri-peintures-echantillon.csv'");
+    expect(script).toContain("'colibri-peintures-aplats.zip'");
+    const gitignore = readFileSync(new URL('../../.gitignore', import.meta.url), 'utf8');
+    expect(gitignore.split(/\r?\n/)).toContain('/scripts/wizart/out/');
   });
 });

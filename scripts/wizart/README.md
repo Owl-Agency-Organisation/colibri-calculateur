@@ -1,7 +1,8 @@
 # Exports Wizart — essai visualiseur (Deployment Kit)
 
-Scripts d'export d'un échantillon du catalogue Colibri vers les gabarits PIM de
-Wizart, pour l'essai de 14 jours du visualiseur. Ils **lisent** la boutique via
+Scripts d'export du catalogue Colibri vers les gabarits PIM de Wizart : un
+échantillon (essai de 14 jours du visualiseur) ou, pour les teintes, le
+catalogue complet (`--complet`). Ils **lisent** la boutique via
 la Storefront API et n'écrivent que dans `scripts/wizart/out/`. Aucune
 modification de l'application.
 
@@ -20,6 +21,8 @@ fichier. Aucun secret n'est écrit dans les sorties.
 
 ```bash
 pnpm wizart:export-peintures
+# catalogue complet des teintes (toutes les familles de la popup couleur) :
+pnpm wizart:export-peintures --complet
 # repérage confirmé sur la boutique (voir « Papiers peints ») :
 pnpm wizart:export-papiers-peints --product-type "Papier peint"
 ```
@@ -38,11 +41,14 @@ Sorties (générées dans `out/`, à ne pas commiter) :
 | `out/colibri-peintures-echantillon.csv` | Gabarit PAINT, mapping par défaut (31 colonnes), UTF-8 sans BOM, virgule, fins de ligne CRLF |
 | `out/colibri-peintures-aplats.zip` | Un aplat PNG 1000×1000 RGB uni par teinte, nommé `{handle}.png`, archive plate |
 | `out/colibri-peintures-echantillon.md` | Échantillon lisible (collection, teinte, rôle, hex, handle), mention du ZIP + rapport des exclusions |
+| `out/colibri-peintures-complet.csv` | `--complet` : même gabarit PAINT (31 colonnes), toutes les teintes des familles de la popup couleur |
+| `out/colibri-peintures-complet-aplats.zip` | `--complet` : un aplat par teinte exportée, même format que l'échantillon |
+| `out/colibri-peintures-complet.md` | `--complet` : teintes par famille, exclusions (hex absent), doublons, collections « Les … » hors catalogue |
 | `out/colibri-papiers-peints.csv` | Gabarit WALLPAPER, une ligne par coloris (variante « Lé ») |
 | `out/colibri-papiers-peints.md` | Repérage, lignes et signalements, fichier manuel, vérification des textures |
 
 Tests : `pnpm test` — `scripts/wizart/common.test.ts` (hex, luminance,
-sélection, mapping PAINT, CSV, conversion des largeurs),
+sélection, catalogue complet, mapping PAINT, CSV, conversion des largeurs),
 `scripts/wizart/aplats.test.ts` (PNG et ZIP relus octet par octet : ouverture,
 nombre d'entrées, noms, CRC, pixels) et `scripts/wizart/papiers-peints.test.ts`
 (12 lignes, largeurs, liens, fichier manuel, textures).
@@ -75,6 +81,34 @@ Sélection de l'échantillon :
    plafond n'est pas atteint : 41 teintes exportées le 08/10/2026 (« Les
    Noirs » n'en compte que 2). Le plafond initial de 30, posé pour 30
    collections, ne laissait sortir que les teintes claires.
+
+### Catalogue complet (`--complet`)
+
+Demande du 07/12/2026 : importer dans Wizart toutes les teintes proposées par
+la popup couleur du calculateur, pas seulement l'échantillon.
+
+- **Collections** : exactement celles de la popup couleur,
+  `selectionnerCollectionsTeintes` de `lib/collectionsTeintes.ts` (familles
+  « Les … » hors laques et sélections Pastels, Peps, Tendances, plus
+  « Schmidt X Colibri »), dans le même ordre : familles A→Z, Schmidt X Colibri
+  en dernier. Toutes les collections de la boutique sont lues (sans filtre de
+  recherche) puis passées par cette règle, comme le fait l'app.
+- **Teintes** : toutes, dans l'ordre de chaque collection, **sans
+  échantillonnage ni plafond**.
+- **Doublons** : une teinte présente dans plusieurs collections ne sort qu'une
+  fois (`unique_sku_id` = handle) ; la première collection dans l'ordre de la
+  popup la garde, les autres apparitions sont listées dans le rapport
+  (« Doublons »).
+- **Exclusions** : comme l'échantillon, un produit sans hex valide n'a pas
+  d'aplat ; il est exclu et listé avec sa raison.
+- **Format** : même mapping par défaut à 31 colonnes (`PAINT_COLUMNS`,
+  `toPaintRow`), mêmes aplats PNG, `BRAND_NAME` inchangé (`Colibri Peinture`).
+- **Sorties** : `colibri-peintures-complet.csv`, `colibri-peintures-complet.md`,
+  `colibri-peintures-complet-aplats.zip`, dans `out/` (non versionné). Le mode
+  échantillon et ses fichiers ne changent pas.
+
+Une option inconnue (`--complete`…) arrête le script au lieu de lancer
+l'échantillon sans le dire.
 
 ### Méthode image et mapping par défaut
 
