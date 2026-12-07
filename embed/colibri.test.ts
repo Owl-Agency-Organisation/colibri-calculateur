@@ -1,7 +1,18 @@
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IMAGES_PIECES, LIBELLES_PIECES } from '@/lib/pieces';
+import {
+  APP,
+  BOUTIQUE,
+  ID_GA4,
+  attendre,
+  chargeApplication,
+  chargerScript,
+  installerFauxNavigateur,
+  type FauxElement,
+  type FauxNavigateur,
+} from './test/fauxNavigateur';
 
 // Le script hébergé est un fichier navigateur sans dépendance : chargé comme
 // module CommonJS, il n'exporte que sa logique pure (aucun effet de bord).
@@ -35,15 +46,12 @@ interface ReponseFetch {
 
 interface ReferenceConnue {
   type: 'peinture' | 'papier-peint';
-  hex: string | null;
-  image: string | null;
-  nom: string | null;
 }
 
-interface CouleursTeintes {
-  hex(handle: string): string | null;
+interface TypesReferences {
   reference(handle: string): ReferenceConnue | null;
-  chargerCouleurs(origineApp: string, handles: string[], rappel: () => void): Promise<void> | null;
+  charger(origineApp: string, handles: string[]): Promise<void> | null;
+  quandConnue(origineApp: string, handle: string): Promise<ReferenceConnue | null>;
 }
 
 interface LogiqueColibri {
@@ -71,11 +79,9 @@ interface LogiqueColibri {
   retenirTeinte(liste: TeinteRetenue[], teinte: TeinteRetenue): TeinteRetenue[];
   libelleUtiliser(nombre: number): string;
   annonceTeintes(nombre: number): string;
-  lireHex(valeur: unknown): string | null;
-  lireImage(valeur: unknown): string | null;
   lireReference(t: Record<string, unknown>): ReferenceConnue;
   urlTeintes(origineApp: string, handles: string[]): string;
-  creerCouleursTeintes(requete: (url: string) => Promise<ReponseFetch>): CouleursTeintes;
+  creerTypesReferences(requete: (url: string) => Promise<ReponseFetch>): TypesReferences;
   evenementsEcoutes(evenements: Record<string, string> | undefined): { application: string[]; retour: string[] };
   INTERIEURS_WIZART: Record<string, string | null>;
   interieurWizart(piece: unknown): string | null;
@@ -92,6 +98,7 @@ interface LogiqueColibri {
   RETOUR_BOUTIQUE: string;
   RETOUR_CALCULATEUR: string;
   LOGO_COLIBRI: string;
+  LIBELLE_BARRE: string;
   libelleRetour(destination: unknown): string;
 }
 
@@ -283,12 +290,16 @@ describe('script hébergé — barre Colibri', () => {
     expect(colibri.libelleUtiliser(7)).toBe('Utiliser mes choix (7) →');
   });
 
-  it('libellés de la barre : « Vos essais », barre vide, plus de « Teintes essayées »', () => {
+  it('retours du 23/11 : plus de « Vos essais », de pastilles ni de message de barre vide', () => {
     const source = readFileSync(new URL('./colibri.js', import.meta.url), 'utf8');
-    expect(source).toContain("'aria-label': 'Vos essais'");
-    expect(source).toContain("class: 'libelle', texte: 'Vos essais'");
-    expect(source).toContain('Appliquez une teinte ou un papier peint sur un mur pour le retenir');
+    expect(source).not.toContain('Vos essais');
+    expect(source).not.toContain('Appliquez une teinte ou un papier peint sur un mur pour le retenir');
     expect(source).not.toContain('Teintes essayées');
+    expect(source).not.toMatch(/'\.(libelle|teintes|pastille|rond|vignette|vide)[{.:,\s]/);
+    expect(source).not.toMatch(/class: '(libelle|teintes|vide|pastille)/);
+    // Libellé accessible de la barre : il ne parle plus des essais
+    expect(colibri.LIBELLE_BARRE).toBe('Barre Colibri : retour et choix');
+    expect(source).toContain("'aria-label': LIBELLE_BARRE");
   });
 
   it('annonce le nombre d’essais retenus', () => {
@@ -297,15 +308,7 @@ describe('script hébergé — barre Colibri', () => {
     expect(colibri.annonceTeintes(3)).toBe('3 essais retenus');
   });
 
-  it('n’accepte qu’un code hexadécimal comme couleur de pastille', () => {
-    expect(colibri.lireHex('#a1b2c3')).toBe('#a1b2c3');
-    expect(colibri.lireHex('#fff')).toBe('#fff');
-    expect(colibri.lireHex('red')).toBeNull();
-    expect(colibri.lireHex('#fff;background:url(x)')).toBeNull();
-    expect(colibri.lireHex(null)).toBeNull();
-  });
-
-  describe('couleurs des pastilles', () => {
+  describe('type des références (type_produit GA4)', () => {
     const APP = 'https://calculateur.colibripeinture.com';
     const reponse = (status: number, corps: unknown): ReponseFetch => ({
       ok: status >= 200 && status < 300,
@@ -315,52 +318,49 @@ describe('script hébergé — barre Colibri', () => {
 
     it('mémorise une réponse obtenue (teinte absente du catalogue comprise)', async () => {
       const requete = vi.fn((_url: string) => Promise.resolve(reponse(200, [{ handle: 'horizon', nom: 'Horizon', hex: '#8fa9b8' }])));
-      const rappel = vi.fn();
-      const couleurs = colibri.creerCouleursTeintes(requete);
-      await couleurs.chargerCouleurs(APP, ['horizon', 'inconnue'], rappel);
+      const types = colibri.creerTypesReferences(requete);
+      await types.charger(APP, ['horizon', 'inconnue']);
       expect(requete).toHaveBeenCalledWith(`${APP}/api/embed/teintes?handles=horizon,inconnue`);
-      expect(couleurs.hex('horizon')).toBe('#8fa9b8');
-      expect(couleurs.hex('inconnue')).toBeNull();
-      expect(rappel).toHaveBeenCalledTimes(1);
-      expect(couleurs.chargerCouleurs(APP, ['horizon', 'inconnue'], rappel)).toBeNull();
+      expect(types.reference('horizon')).toEqual({ type: 'peinture' });
+      expect(types.reference('inconnue')).toBeNull();
+      expect(types.charger(APP, ['horizon', 'inconnue'])).toBeNull();
       expect(requete).toHaveBeenCalledTimes(1);
     });
 
-    it('ne mémorise pas un échec : 502, réseau ou réponse illisible → redemandé au rendu suivant', async () => {
+    it('ne mémorise pas un échec : 502, réseau ou réponse illisible → redemandé à l’application suivante', async () => {
       const avertissement = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const requete = vi.fn<(url: string) => Promise<ReponseFetch>>()
         .mockResolvedValueOnce(reponse(502, []))
         .mockRejectedValueOnce(new TypeError('Failed to fetch'))
         .mockResolvedValueOnce(reponse(200, { erreur: 'x' }))
         .mockResolvedValueOnce(reponse(200, [{ handle: 'horizon', hex: '#8fa9b8' }]));
-      const rappel = vi.fn();
-      const couleurs = colibri.creerCouleursTeintes(requete);
+      const types = colibri.creerTypesReferences(requete);
       for (let essai = 0; essai < 3; essai++) {
-        await couleurs.chargerCouleurs(APP, ['horizon'], rappel);
-        expect(couleurs.hex('horizon')).toBeNull();
+        await types.charger(APP, ['horizon']);
+        expect(types.reference('horizon')).toBeNull();
       }
-      expect(rappel).not.toHaveBeenCalled();
-      await couleurs.chargerCouleurs(APP, ['horizon'], rappel);
+      await types.charger(APP, ['horizon']);
       expect(requete).toHaveBeenCalledTimes(4);
-      expect(couleurs.hex('horizon')).toBe('#8fa9b8');
-      expect(rappel).toHaveBeenCalledTimes(1);
+      expect(types.reference('horizon')).toEqual({ type: 'peinture' });
       avertissement.mockRestore();
     });
 
     it('ne redemande pas un handle dont la requête est en cours', async () => {
       let terminer: (r: ReponseFetch) => void = () => {};
       const requete = vi.fn((_url: string) => new Promise<ReponseFetch>((resolve) => { terminer = resolve; }));
-      const couleurs = colibri.creerCouleursTeintes(requete);
-      const premiere = couleurs.chargerCouleurs(APP, ['horizon'], () => {});
+      const types = colibri.creerTypesReferences(requete);
+      const premiere = types.charger(APP, ['horizon']);
       await Promise.resolve();
-      expect(couleurs.chargerCouleurs(APP, ['horizon'], () => {})).toBeNull();
-      terminer(reponse(200, []));
+      expect(types.charger(APP, ['horizon'])).toBeNull();
+      const attendue = types.quandConnue(APP, 'horizon');
+      terminer(reponse(200, [{ handle: 'horizon', type: 'peinture' }]));
       await premiere;
+      expect(await attendue).toEqual({ type: 'peinture' });
       expect(requete).toHaveBeenCalledTimes(1);
     });
   });
 
-  it('construit l’URL de l’endpoint des couleurs', () => {
+  it('construit l’URL de l’endpoint des références', () => {
     expect(colibri.urlTeintes('https://calculateur.colibripeinture.com', ['bleu-ciel', 'vert-sauge']))
       .toBe('https://calculateur.colibripeinture.com/api/embed/teintes?handles=bleu-ciel,vert-sauge');
   });
@@ -500,7 +500,7 @@ describe('script hébergé — data-configurateur (pages de test)', () => {
   });
 });
 
-describe('script hébergé — papiers peints dans la barre', () => {
+describe('script hébergé — papiers peints appliqués', () => {
   const APP = 'https://calculateur.colibripeinture.com';
   const IMAGE = 'https://cdn.shopify.com/s/files/1/0971/0436/3865/files/mockup_bebe_-_motif_1_-_terracotta.png';
   const reponse = (corps: unknown): ReponseFetch => ({ ok: true, status: 200, json: () => Promise.resolve(corps) });
@@ -514,7 +514,7 @@ describe('script hébergé — papiers peints dans la barre', () => {
     expect(colibri.lireApplication(donnees)).toEqual([{ handle: 'pp-montg-terracotta-le', nom: 'Montgolfières' }]);
   });
 
-  it('mémorise par référence ce que l’API a renvoyé : teinte (hex) et papier peint (image, nom)', async () => {
+  it('mémorise par référence le type renvoyé par l’API : teinte ou papier peint (seul le type est lu)', async () => {
     const requete = vi.fn((_url: string) => Promise.resolve(reponse([
       { handle: 'horizon', nom: 'Horizon', hex: '#8fa9b8', type: 'peinture', image: null, lien: null },
       {
@@ -522,25 +522,15 @@ describe('script hébergé — papiers peints dans la barre', () => {
         image: IMAGE, lien: 'https://www.colibripeinture.com/products/papier-peint-montgolfiere?variant=57106064965977',
       },
     ])));
-    const couleurs = colibri.creerCouleursTeintes(requete);
-    await couleurs.chargerCouleurs(APP, ['horizon', 'pp-montg-terracotta-le'], () => {});
-    expect(couleurs.reference('horizon')).toEqual({ type: 'peinture', hex: '#8fa9b8', image: null, nom: 'Horizon' });
-    expect(couleurs.reference('pp-montg-terracotta-le')).toEqual({
-      type: 'papier-peint', hex: null, image: IMAGE, nom: 'Montgolfières Terracotta',
-    });
-    expect(couleurs.hex('pp-montg-terracotta-le')).toBeNull();
+    const types = colibri.creerTypesReferences(requete);
+    await types.charger(APP, ['horizon', 'pp-montg-terracotta-le']);
+    expect(types.reference('horizon')).toEqual({ type: 'peinture' });
+    expect(types.reference('pp-montg-terracotta-le')).toEqual({ type: 'papier-peint' });
   });
 
-  it('n’accepte qu’une image https pour la vignette', () => {
-    expect(colibri.lireImage(IMAGE)).toBe(IMAGE);
-    expect(colibri.lireImage('http://cdn.shopify.com/x.png')).toBeNull();
-    expect(colibri.lireImage('javascript:alert(1)')).toBeNull();
-    expect(colibri.lireImage(null)).toBeNull();
-    expect(colibri.lireReference({ type: 'papier-peint', image: 'data:image/png;base64,x', nom: 'X' }).image).toBeNull();
-  });
-
-  it('une référence sans type reste une teinte', () => {
-    expect(colibri.lireReference({ handle: 'horizon', hex: '#fff' })).toEqual({ type: 'peinture', hex: '#fff', image: null, nom: null });
+  it('une référence sans type (ou de type inconnu) reste une teinte', () => {
+    expect(colibri.lireReference({ handle: 'horizon', hex: '#fff' })).toEqual({ type: 'peinture' });
+    expect(colibri.lireReference({ handle: 'x', type: 'autre', image: IMAGE })).toEqual({ type: 'peinture' });
   });
 });
 
@@ -650,28 +640,43 @@ describe('script hébergé — retours du 23/10/2026 : galerie depuis la page Si
     expect(source.match(/retour: RETOUR_CALCULATEUR/g)).toHaveLength(1);
   });
 
-  it('barre aux couleurs du site : fond #F5F5F5, logo sans fond, bouton principal foncé', () => {
+  it('barre aux couleurs du site, en haut : fond #F5F5F5, séparation en bas, encoche en haut, logo sans fond', () => {
     const source = readFileSync(new URL('./colibri.js', import.meta.url), 'utf8');
     expect(colibri.LOGO_COLIBRI).toBe(
       'https://cdn.shopify.com/s/files/1/0971/0436/3865/files/'
         + 'logo-colibri-lettre-ligne-gris_c069846e-2280-4484-94fa-c0a82abf361a.png?v=1773400972&width=244',
     );
-    expect(source).toMatch(/'\.barre\{[^']*background:#F5F5F5;color:#13302a;border-top:1px solid #e3e2dc;/);
+    expect(source).toMatch(/'\.barre\{[^']*background:#F5F5F5;color:#13302a;border-bottom:1px solid #e3e2dc;/);
+    // Barre au-dessus de Wizart : marge de l'encoche en haut, plus en bas
+    expect(source).toMatch(/'\.barre\{[^']*padding-top:calc\(14px \+ env\(safe-area-inset-top, 0px\)\);/);
+    expect(source).not.toContain('safe-area-inset-bottom');
+    expect(source).not.toMatch(/'\.barre\{[^']*border-top/);
     expect(source).toContain("'.logo{flex:0 0 auto;display:inline-flex;align-items:center;}'");
     expect(source).toMatch(/'\.utiliser\{[^']*background:#13302a;color:#fff;/);
     expect(source).toMatch(/'\.retour\{[^']*background:transparent;color:#13302a;border:1px solid #13302a;/);
-    expect(source).toMatch(/'\.pastille\{[^']*background:#fff;border:1px solid #e3e2dc;/);
+    // Wizart garde FILL_PARENT dans la zone restante
+    expect(source).toContain("'.zone{position:relative;flex:1 1 auto;min-height:0;overflow:hidden;}'");
   });
 
-  it('mobile (< 640 px) : les deux boutons se partagent la largeur, libellé sur deux lignes si besoin', () => {
+  it('mobile (< 640 px) : boutons côte à côte, sur une ligne dès 360 px (retours du 23/11), deux lignes tolérées en dessous', () => {
     const source = readFileSync(new URL('./colibri.js', import.meta.url), 'utf8');
-    const mobile = source.slice(source.indexOf("'@media (max-width:639px){'"), source.indexOf('].join', source.indexOf("'@media (max-width:639px){'")));
-    expect(mobile).toContain("'.retour,.utiliser{flex:1 1 0;min-width:0;white-space:normal;text-align:center;min-height:44px;}'");
+    const bloc = (debut: string) => source.slice(source.indexOf(debut), source.indexOf("'}',", source.indexOf(debut)));
+    const mobile = bloc("'@media (max-width:639px){'");
+    expect(mobile).toContain("'.logo{display:none;}'");
+    expect(mobile).toContain("'.barre{padding-left:12px;padding-right:12px;}'");
+    expect(mobile).toContain("'.actions{flex:1 1 auto;min-width:0;display:flex;gap:8px;}'");
+    // Marge intérieure horizontale réduite (16 et 20 px au-dessus de 640 px),
+    // hauteur minimale de 44 px gardée, retour à la ligne permis (320 px)
+    expect(mobile).toContain(
+      "'.retour,.utiliser{flex:1 1 auto;min-width:0;white-space:normal;text-align:center;min-height:44px;padding-left:4px;padding-right:4px;}'",
+    );
     expect(mobile).toContain("'.retour{margin-left:0;}'");
-    expect(mobile).not.toContain('flex:1 1 auto');
+    expect(mobile).not.toContain('font-size');
+    // Texte à 13 px sous 400 px seulement (14 et 15 px au-dessus)
+    expect(bloc("'@media (max-width:399px){'")).toContain("'.retour,.utiliser{font-size:13px;}'");
     // Au-dessus de 640 px : inchangé, une seule ligne
-    expect(source).toMatch(/'\.retour\{margin-left:auto;flex:0 0 auto;[^']*white-space:nowrap;\}'/);
-    expect(source).toMatch(/'\.utiliser\{flex:0 0 auto;[^']*white-space:nowrap;\}'/);
+    expect(source).toMatch(/'\.retour\{margin-left:auto;flex:0 0 auto;[^']*padding:11px 16px;font-size:14px;[^']*white-space:nowrap;\}'/);
+    expect(source).toMatch(/'\.utiliser\{flex:0 0 auto;[^']*padding:12px 20px;font-size:15px;[^']*white-space:nowrap;\}'/);
   });
 
   it('textes de la page Simulateur : teintes et papiers peints, sans le réglage de la lumière', () => {
@@ -686,5 +691,163 @@ describe('script hébergé — retours du 23/10/2026 : galerie depuis la page Si
     expect(source).not.toContain('Comment voulez-vous essayer');
     expect(source).not.toContain('Changer de pièce');
     expect(source).not.toMatch(/'\.(essai|changer|choix-titre)[{:-]/);
+  });
+});
+
+describe('script hébergé — surimpression, retours de Colibri du 23/11 (décision du 07/12)', () => {
+  interface Script {
+    demarrer(racine: unknown, config: { origineApp: string; tokenWizart: string; labo: boolean; idGa4: string }): void;
+  }
+  const CONFIG = { origineApp: APP, tokenWizart: 'jeton', labo: false, idGa4: ID_GA4 };
+  const COMMUNS = { parcours_simulateur: 'oui', send_to: ID_GA4 };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  /** Popup couleur du calculateur : l'app demande le simulateur pour une chambre. */
+  function ouvrirDepuisPopup() {
+    const navigateur = installerFauxNavigateur({
+      url: `${BOUTIQUE}/pages/configurateur`,
+      attributsScript: { 'data-colibri': 'configurateur' },
+    });
+    chargerScript<Script>().demarrer(navigateur.fenetre, CONFIG);
+    const iframe = navigateur.trouver((e) => e.tagName === 'iframe');
+    if (!iframe?.contentWindow) throw new Error('iframe de l’app absente');
+    navigateur.recevoir({
+      origin: APP,
+      source: iframe.contentWindow,
+      data: { type: 'colibri:simulateur:ouvrir', piece: 'chambre' },
+    });
+    return { navigateur, postMessage: iframe.contentWindow.postMessage };
+  }
+
+  function element(navigateur: FauxNavigateur, classe: string): FauxElement {
+    const trouve = navigateur.parClasse(classe);
+    if (!trouve) throw new Error(`.${classe} absent`);
+    return trouve;
+  }
+
+  function sousArbre(racine: FauxElement): FauxElement[] {
+    return [racine, ...racine.enfants.flatMap(sousArbre)];
+  }
+
+  it('barre puis zone Wizart ; écran d’attente inchangé dans la zone ; Wizart en FILL_PARENT', async () => {
+    const { navigateur } = ouvrirDepuisPopup();
+    const surimpression = element(navigateur, 'surimpression');
+    expect(surimpression.enfants.map((e) => e.getAttribute('class'))).toEqual(['barre', 'zone']);
+    const zone = element(navigateur, 'zone');
+    // La zone porte la projection de Wizart et l'écran d'attente, comme avant
+    expect(zone.enfants.map((e) => e.tagName)).toEqual(['slot', 'div']);
+    expect(zone.enfants[0].getAttribute('name')).toBe('wizart');
+    const attente = element(navigateur, 'attente');
+    expect(attente.parentNode).toBe(zone);
+    expect(attente.textContent).toBe('Chargement du simulateur…← Retour au calculateur');
+    await attendre();
+    expect(navigateur.kit.visualiseurs).toHaveLength(1);
+    expect(navigateur.kit.visualiseurs[0].reglages).toMatchObject({
+      layoutSettings: { layout: 'wizart-fill-parrent' },
+    });
+    expect(attente.parentNode).toBeNull();
+  });
+
+  it('la barre ne contient plus que le logo, le bouton de retour et « Utiliser… » (plus de « Vos essais » ni de pastilles)', async () => {
+    const { navigateur } = ouvrirDepuisPopup();
+    await attendre();
+    const barre = element(navigateur, 'barre');
+    expect(barre.getAttribute('aria-label')).toBe('Barre Colibri : retour et choix');
+    expect(barre.getAttribute('role')).toBe('region');
+    // Barre vide : aucun message, bouton désactivé
+    expect(barre.textContent).toBe('Aucun essai retenu← Retour au calculateurUtiliser mon choix →');
+    navigateur.kit.emettre('PRODUCT_APPLY', chargeApplication('horizon', 'Horizon - Peinture'));
+    navigateur.kit.emettre('PRODUCT_APPLY', chargeApplication('pp-montg-terracotta-le', 'Montgolfières - Terracotta'));
+    await attendre();
+    const classes = sousArbre(barre).map((e) => e.getAttribute('class')).filter((c) => c !== null);
+    expect(classes).toEqual(['barre', 'logo', 'colibri-masque', 'actions', 'retour', 'utiliser']);
+    expect(sousArbre(barre).map((e) => e.tagName)).not.toContain('li');
+    expect(sousArbre(barre).map((e) => e.tagName)).not.toContain('ul');
+    expect(barre.textContent).not.toContain('Vos essais');
+    expect(barre.textContent).not.toContain('Horizon');
+    expect(barre.textContent).not.toContain('Montgolfières');
+    expect(element(navigateur, 'logo').enfants.map((e) => e.getAttribute('alt'))).toEqual(['Colibri']);
+  });
+
+  it('liste tenue comme aujourd’hui : ordre d’application, réapplication en dernier, libellés, bouton, annonce, sélection et GA4', async () => {
+    const { navigateur, postMessage } = ouvrirDepuisPopup();
+    await attendre();
+    const utiliser = element(navigateur, 'utiliser');
+    const annonce = element(navigateur, 'colibri-masque');
+    expect(utiliser.disabled).toBe(true);
+    expect(utiliser.textContent).toBe('Utiliser mon choix →');
+    expect(annonce.textContent).toBe('Aucun essai retenu');
+
+    navigateur.kit.emettre('PRODUCT_APPLY', chargeApplication('horizon'));
+    await attendre();
+    expect(utiliser.disabled).toBe(false);
+    expect(utiliser.textContent).toBe('Utiliser mon choix →');
+    expect(annonce.textContent).toBe('1 essai retenu');
+
+    navigateur.kit.emettre('PRODUCT_APPLY', chargeApplication('pp-montg-terracotta-le'));
+    navigateur.kit.emettre('PRODUCT_APPLY', chargeApplication('horizon'));
+    await attendre();
+    expect(utiliser.textContent).toBe('Utiliser mes choix (2) →');
+    expect(annonce.textContent).toBe('2 essais retenus');
+    // Le type de chaque référence est toujours demandé à l'app (type_produit GA4)
+    expect(navigateur.fetch.mock.calls.map(([url]) => String(url)))
+      .toContain(`${APP}/api/embed/teintes?handles=horizon`);
+
+    utiliser.cliquer();
+    await attendre();
+    // Sélection envoyée au calculateur dans l'ordre d'application, la réappliquée en dernier
+    expect(postMessage).toHaveBeenCalledWith(
+      { type: 'colibri:simulateur:selection', teintes: ['pp-montg-terracotta-le', 'horizon'] }, APP,
+    );
+    expect(navigateur.evenementsGa4()).toEqual([
+      ['simulateur_ouvert', { origine: 'calculateur', piece: 'chambre', ...COMMUNS }],
+      ['simulateur_produit_applique', {
+        origine: 'calculateur', type_produit: 'peinture', produit: 'horizon', rang_essai: 1, ...COMMUNS,
+      }],
+      ['simulateur_produit_applique', {
+        origine: 'calculateur', type_produit: 'papier_peint', produit: 'pp-montg-terracotta-le', rang_essai: 2, ...COMMUNS,
+      }],
+      ['simulateur_produit_applique', {
+        origine: 'calculateur', type_produit: 'peinture', produit: 'horizon', rang_essai: 2, ...COMMUNS,
+      }],
+      ['simulateur_choix_utilise', { origine: 'calculateur', nb_essais: 2, ...COMMUNS }],
+    ]);
+  });
+
+  it('bouton de retour de la barre : fermeture mesurée avec nb_essais, comme avant', async () => {
+    const { navigateur, postMessage } = ouvrirDepuisPopup();
+    await attendre();
+    navigateur.kit.emettre('PRODUCT_APPLY', chargeApplication('horizon'));
+    await attendre();
+    element(navigateur, 'retour').cliquer();
+    await attendre();
+    expect(postMessage).toHaveBeenCalledWith({ type: 'colibri:simulateur:ferme' }, APP);
+    expect(navigateur.evenementsGa4().at(-1)).toEqual(
+      ['simulateur_ferme', { origine: 'calculateur', sortie: 'barre', nb_essais: 1, ...COMMUNS }],
+    );
+    expect(navigateur.parClasse('surimpression')).toBeUndefined();
+  });
+
+  it('page Simulateur : même barre en haut, retour vers la boutique, sortie vers le configurateur inchangée', async () => {
+    const navigateur = installerFauxNavigateur({
+      url: `${BOUTIQUE}/pages/simulateur`,
+      attributsScript: { 'data-colibri': 'simulateur' },
+    });
+    chargerScript<Script>().demarrer(navigateur.fenetre, CONFIG);
+    const carte = navigateur.trouver((e) => e.getAttribute('class') === 'piece' && e.textContent === 'Cuisine');
+    if (!carte) throw new Error('pièce absente');
+    carte.cliquer();
+    await attendre();
+    expect(element(navigateur, 'surimpression').enfants.map((e) => e.getAttribute('class'))).toEqual(['barre', 'zone']);
+    expect(element(navigateur, 'retour').textContent).toBe('← Retour à la boutique');
+    navigateur.kit.emettre('PRODUCT_APPLY', chargeApplication('horizon'));
+    await attendre();
+    element(navigateur, 'utiliser').cliquer();
+    await attendre();
+    expect(navigateur.navigations).toEqual([`${BOUTIQUE}/pages/configurateur?piece=cuisine&teintes=horizon`]);
   });
 });

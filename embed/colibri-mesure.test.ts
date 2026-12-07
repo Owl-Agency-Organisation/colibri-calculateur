@@ -138,7 +138,7 @@ describe('mesure GA4 — événements DepKit → GA4 (popup couleur du calculate
       .toEqual(['simulateur_ouvert', 'simulateur_produit_applique', 'simulateur_choix_utilise']);
   });
 
-  it('une teinte réappliquée compte comme une nouvelle application (rang = place dans « Vos essais »)', async () => {
+  it('une teinte réappliquée compte comme une nouvelle application (rang = place dans la liste des essais)', async () => {
     const { navigateur } = page('configurateur');
     depuisApp(navigateur, { type: 'colibri:simulateur:ouvrir', piece: 'chambre' });
     await attendre();

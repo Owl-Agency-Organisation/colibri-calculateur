@@ -14,7 +14,8 @@
  * - `bouton` : bouton « Voir dans ma pièce » d'une fiche teinte ou papier peint.
  *
  * Wizart ne sert qu'à visualiser : les produits appliqués sur les murs
- * (`PRODUCT_APPLY`) sont retenus par la barre Colibri, seule sortie du
+ * (`PRODUCT_APPLY`) sont retenus par la barre Colibri (en haut, sans les
+ * afficher : seul leur nombre l'est), seule sortie du
  * simulateur avec le bouton retour de Wizart (« ← Retour à la boutique » /
  * « ← Retour au calculateur », « Utiliser… »). Le panier Wizart n'est pas
  * utilisé.
@@ -87,7 +88,6 @@
   var MAX_TEINTES = 50;
   var MAX_LONGUEUR_HANDLE = 255;
   var MOTIF_HANDLE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-  var MOTIF_HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
   // Identifiant numérique d'une variante Shopify (`?variant=` des fiches)
   var MOTIF_ID_VARIANTE = /^[0-9]{1,20}$/;
   var TYPE_PAPIER_PEINT = 'papier-peint';
@@ -106,6 +106,8 @@
   // large par le CDN Shopify), affiché tel quel sur le fond clair de la barre
   var LOGO_COLIBRI = 'https://cdn.shopify.com/s/files/1/0971/0436/3865/files/'
     + 'logo-colibri-lettre-ligne-gris_c069846e-2280-4484-94fa-c0a82abf361a.png?v=1773400972&width=244';
+  // Libellé accessible de la barre (région) : elle ne liste plus les essais
+  var LIBELLE_BARRE = 'Barre Colibri : retour et choix';
 
   // Ouverture de Wizart. Page Simulateur : sur sa galerie (ESSAI_PHOTO), où
   // « Télécharger votre photo » vient en premier, les pièces d'exemple à côté.
@@ -510,38 +512,17 @@
     return nombre === 1 ? '1 essai retenu' : nombre + ' essais retenus';
   }
 
-  /** Couleur d'une pastille : code hexadécimal valide, sinon null (nom seul). */
-  function lireHex(valeur) {
-    return typeof valeur === 'string' && MOTIF_HEX.test(valeur.trim()) ? valeur.trim() : null;
-  }
-
-  /** Image d'une pastille (papier peint) : URL https seulement, sinon null. */
-  function lireImage(valeur) {
-    if (typeof valeur !== 'string' || !valeur.trim()) return null;
-    try {
-      var url = new URL(valeur.trim());
-      return url.protocol === 'https:' ? url.href : null;
-    } catch (e) {
-      return null;
-    }
-  }
-
   /**
-   * Ce que l'app a renvoyé pour une référence, réduit à ce que la barre
-   * affiche : `{ type, hex, image, nom }`. Type `papier-peint` : vignette de
-   * l'image et nom « {Motif} {Coloris} » ; sinon `peinture` (rond de couleur).
+   * Ce que l'app a renvoyé pour une référence, réduit à ce que la mesure GA4
+   * utilise (`type_produit`) : `{ type }`, `papier-peint` ou `peinture`
+   * (une référence sans type reste une teinte). La barre n'affiche plus les
+   * essais (retours de Colibri du 23/11) : couleur, image et nom ne sont plus lus.
    */
   function lireReference(t) {
-    var papierPeint = t.type === TYPE_PAPIER_PEINT;
-    return {
-      type: papierPeint ? TYPE_PAPIER_PEINT : 'peinture',
-      hex: papierPeint ? null : lireHex(t.hex),
-      image: papierPeint ? lireImage(t.image) : null,
-      nom: typeof t.nom === 'string' && t.nom.trim() ? t.nom.trim() : null,
-    };
+    return { type: t.type === TYPE_PAPIER_PEINT ? TYPE_PAPIER_PEINT : 'peinture' };
   }
 
-  /** URL de l'endpoint des couleurs de teintes de l'app. */
+  /** URL de l'endpoint des références (type de chaque teinte ou papier peint) de l'app. */
   function urlTeintes(origineApp, handles) {
     return origineApp + CHEMIN_API_TEINTES + '?handles=' + handles.map(encodeURIComponent).join(',');
   }
@@ -580,7 +561,7 @@
   }
 
   /**
-   * Réglages du DepKit : Wizart remplit la zone au-dessus de la barre
+   * Réglages du DepKit : Wizart remplit la zone sous la barre
    * (`FILL_PARENT` — `FULL_SCREEN` la recouvrirait), en français, avec son
    * bouton retour (visible à toutes les étapes : galerie, téléversement,
    * scène ; il émet `BACK_BUTTON_CLICK`, qui ferme la surimpression), et sur
@@ -764,22 +745,13 @@
     '@keyframes colibri-tourne{to{transform:rotate(360deg)}}',
     '.lien{background:none;border:0;padding:12px;color:#13302a;text-decoration:underline;cursor:pointer;font-size:15px;}',
     // Barre Colibri, aux couleurs du site (retours Colibri du 23/10/2026) :
-    // fond clair, texte #13302a, contrastes AA (texte secondaire #45453f)
-    '.barre{flex:0 0 auto;display:flex;align-items:center;gap:12px;padding:14px 20px;padding-bottom:calc(14px + env(safe-area-inset-bottom, 0px));background:#F5F5F5;color:#13302a;border-top:1px solid #e3e2dc;line-height:1.3;}',
-    '.haut{display:flex;align-items:center;gap:12px;min-width:0;}',
+    // fond clair, texte #13302a, contrastes AA. Au-dessus de la zone Wizart
+    // (retours du 23/11, décision du 07/12) : séparation en bas, marge de
+    // sécurité de l'encoche en haut
+    '.barre{flex:0 0 auto;display:flex;align-items:center;gap:12px;padding:14px 20px;padding-top:calc(14px + env(safe-area-inset-top, 0px));background:#F5F5F5;color:#13302a;border-bottom:1px solid #e3e2dc;line-height:1.3;}',
     '.actions{display:contents;}',
     '.logo{flex:0 0 auto;display:inline-flex;align-items:center;}',
     '.logo img{display:block;height:24px;width:auto;}',
-    '.libelle{flex:0 0 auto;font-size:13px;color:#45453f;white-space:nowrap;}',
-    '.teintes{display:flex;align-items:center;gap:8px;min-width:0;overflow-x:auto;scrollbar-width:none;margin:0;padding:0;list-style:none;}',
-    '.teintes::-webkit-scrollbar{display:none;}',
-    '.pastille{flex:0 0 auto;display:inline-flex;align-items:center;gap:8px;background:#fff;border:1px solid #e3e2dc;border-radius:999px;padding:3px 13px 3px 3px;font-size:14px;color:#13302a;white-space:nowrap;}',
-    '.pastille.sans-couleur{padding:3px 13px;min-height:36px;}',
-    // Rond cerclé : une teinte très claire reste visible sur la pastille blanche
-    '.rond{flex:0 0 auto;width:24px;height:24px;box-sizing:content-box;border:2px solid #fff;box-shadow:0 0 0 1px #e3e2dc;border-radius:50%;}',
-    // Images de variante = mises en situation (fauteuil, sol en bas) : cadrage sur le mur
-    '.vignette{display:block;object-fit:cover;object-position:50% 20%;background:#fff;}',
-    '.vide{font-size:13px;color:#45453f;}',
     '.retour{margin-left:auto;flex:0 0 auto;background:transparent;color:#13302a;border:1px solid #13302a;border-radius:6px;padding:11px 16px;font-size:14px;line-height:1.2;cursor:pointer;white-space:nowrap;}',
     '.retour:hover{background:rgba(19,48,42,0.06);}',
     '.utiliser{flex:0 0 auto;background:#13302a;color:#fff;border:0;border-radius:6px;padding:12px 20px;font-size:15px;font-weight:600;line-height:1.2;cursor:pointer;white-space:nowrap;}',
@@ -787,28 +759,35 @@
     // Contour de focus foncé : contraste suffisant sur le fond clair
     '.retour:focus-visible,.utiliser:focus-visible,.lien:focus-visible{outline:2px solid #13302a;outline-offset:2px;}',
     '@media (max-width:639px){',
-    '.barre{flex-direction:column;align-items:stretch;}',
-    '.haut{width:100%;}',
-    // Ligne du haut réservée au libellé et aux pastilles (maquette mobile)
+    '.barre{padding-left:12px;padding-right:12px;}',
     '.logo{display:none;}',
-    '.actions{display:flex;gap:12px;}',
-    // Les deux boutons se partagent la largeur ; le libellé passe sur deux
-    // lignes si besoin (en nowrap, ils sortaient de l'écran : test du 26/10)
-    '.retour,.utiliser{flex:1 1 0;min-width:0;white-space:normal;text-align:center;min-height:44px;}',
+    '.actions{flex:1 1 auto;min-width:0;display:flex;gap:8px;}',
+    // Les deux boutons restent côte à côte, chacun sur une seule ligne dès
+    // 360 px (retours de Colibri du 23/11) : marge intérieure horizontale
+    // réduite, largeur partagée selon la longueur des libellés. En dessous,
+    // le libellé passe sur deux lignes (en nowrap, ils sortaient de l'écran :
+    // test du 26/10)
+    '.retour,.utiliser{flex:1 1 auto;min-width:0;white-space:normal;text-align:center;min-height:44px;padding-left:4px;padding-right:4px;}',
     '.retour{margin-left:0;}',
+    '}',
+    // Moins de 400 px : texte à 13 px, seule façon de garder une ligne par
+    // bouton à 360 px (police Inter)
+    '@media (max-width:399px){',
+    '.retour,.utiliser{font-size:13px;}',
     '}',
   ].join('');
 
   /**
-   * Couleurs des teintes (et vignettes des papiers peints), demandées à l'app
-   * par lots (`requete(url)` → Promise d'une réponse fetch). Par référence,
+   * Type de chaque référence appliquée (teinte ou papier peint), demandé à
+   * l'app par lots (`/api/embed/teintes`, `requete(url)` → Promise d'une
+   * réponse fetch) pour le `type_produit` des événements GA4. Par référence,
    * ce que l'API a renvoyé est mémorisé (`lireReference`) : une référence
-   * absente de la réponse (inconnue du catalogue) reste sans couleur ; un
-   * échec (réseau, HTTP, réponse illisible) n'est pas retenu, les références
-   * sont redemandées au prochain rendu de la barre. Les pastilles restent
-   * sans rond de couleur en attendant : la sortie n'est jamais bloquée.
+   * absente de la réponse (inconnue du catalogue) reste sans type ; un échec
+   * (réseau, HTTP, réponse illisible) n'est pas retenu, les références sont
+   * redemandées à la prochaine application. Rien n'en est affiché : la sortie
+   * n'en dépend jamais.
    */
-  function creerCouleursTeintes(requete) {
+  function creerTypesReferences(requete) {
     var connues = {};
     var enCours = {};
 
@@ -817,13 +796,8 @@
       return Object.prototype.hasOwnProperty.call(connues, handle) ? connues[handle] : null;
     }
 
-    function hex(handle) {
-      var connue = reference(handle);
-      return connue ? connue.hex : null;
-    }
-
     /** Retourne la Promise de la requête lancée, ou null s'il n'y avait rien à demander. */
-    function chargerCouleurs(origineApp, handles, rappel) {
+    function charger(origineApp, handles) {
       var aDemander = handles.filter(function (h) {
         return !Object.prototype.hasOwnProperty.call(connues, h) && !enCours[h];
       });
@@ -844,12 +818,11 @@
           });
           aDemander.forEach(function (h) { connues[h] = recues[h] || null; });
           liberer();
-          rappel();
         })
         .catch(function (erreur) {
-          // Échec non mémorisé : redemandé au prochain rendu
+          // Échec non mémorisé : redemandé à la prochaine application
           liberer();
-          console.warn('[Colibri] Couleurs des teintes indisponibles', erreur);
+          console.warn('[Colibri] Types des références indisponibles', erreur);
         });
       // Requête en cours, par référence : attendue par `quandConnue`
       aDemander.forEach(function (h) { enCours[h] = promesse; });
@@ -864,15 +837,15 @@
     function quandConnue(origineApp, handle) {
       var attente = Object.prototype.hasOwnProperty.call(connues, handle)
         ? null
-        : enCours[handle] || chargerCouleurs(origineApp, [handle], function () {});
+        : enCours[handle] || charger(origineApp, [handle]);
       return Promise.resolve(attente).then(function () { return reference(handle); });
     }
 
-    return { hex: hex, reference: reference, chargerCouleurs: chargerCouleurs, quandConnue: quandConnue };
+    return { reference: reference, charger: charger, quandConnue: quandConnue };
   }
 
-  // Couleurs des teintes pour la page (une seule instance)
-  var couleursTeintes = creerCouleursTeintes(function (url) {
+  // Types des références pour la page (une seule instance)
+  var typesReferences = creerTypesReferences(function (url) {
     return fetch(url, { credentials: 'omit' });
   });
 
@@ -889,71 +862,40 @@
   }
 
   /**
-   * Barre Colibri, aux couleurs du site : logo, « Vos essais » (teintes et
-   * papiers peints), bouton de retour et « Utiliser… ».
-   * options : { origineApp, retour, surFermer(), surUtiliser() }.
+   * Barre Colibri, aux couleurs du site, au-dessus de la zone Wizart : logo,
+   * bouton de retour et « Utiliser… ». Les essais ne sont plus affichés
+   * (retours de Colibri du 23/11, décision du 07/12) : seul leur nombre reste
+   * visible (libellé du bouton) et annoncé aux lecteurs d'écran.
+   * options : { retour, surFermer(), surUtiliser() }.
    */
   function creerBarre(options) {
-    var barre = creer('div', { class: 'barre', role: 'region', 'aria-label': 'Vos essais' });
+    var barre = creer('div', { class: 'barre', role: 'region', 'aria-label': LIBELLE_BARRE });
     var logo = creer('span', { class: 'logo' }, [
       creer('img', { src: LOGO_COLIBRI, alt: 'Colibri', height: '24' }),
     ]);
-    var liste = creer('ul', { class: 'teintes' });
     var annonce = creer('span', { class: 'colibri-masque', 'aria-live': 'polite' });
     var retour = creerBoutonRetour('retour', options.retour);
     var utiliser = creer('button', { type: 'button', class: 'utiliser' });
 
-    barre.appendChild(creer('div', { class: 'haut' }, [
-      logo,
-      creer('span', { class: 'libelle', texte: 'Vos essais' }),
-      liste,
-      annonce,
-    ]));
+    barre.appendChild(logo);
+    barre.appendChild(annonce);
     barre.appendChild(creer('div', { class: 'actions' }, [retour, utiliser]));
 
     retour.addEventListener('click', function () { options.surFermer(); });
     utiliser.addEventListener('click', function () { options.surUtiliser(); });
 
-    var teintes = [];
-
-    function rendre() {
-      liste.textContent = '';
-      if (teintes.length === 0) {
-        liste.appendChild(creer('li', { class: 'vide', texte: 'Appliquez une teinte ou un papier peint sur un mur pour le retenir' }));
-      }
-      teintes.forEach(function (teinte) {
-        var connue = couleursTeintes.reference(teinte.handle);
-        var papierPeint = !!connue && connue.type === TYPE_PAPIER_PEINT;
-        var hex = connue ? connue.hex : null;
-        var image = papierPeint ? connue.image : null;
-        var pastille = creer('li', { class: hex || image ? 'pastille' : 'pastille sans-couleur' });
-        if (image) {
-          // Papier peint : vignette ronde de l'image de la variante
-          pastille.appendChild(creer('img', { class: 'rond vignette', src: image, alt: '', 'aria-hidden': 'true' }));
-        } else if (hex) {
-          var rond = creer('span', { class: 'rond', 'aria-hidden': 'true' });
-          rond.style.backgroundColor = hex;
-          pastille.appendChild(rond);
-        }
-        pastille.appendChild(creer('span', { texte: papierPeint && connue.nom ? connue.nom : teinte.nom }));
-        liste.appendChild(pastille);
-      });
-      utiliser.textContent = libelleUtiliser(teintes.length);
-      utiliser.disabled = teintes.length === 0;
-      annonce.textContent = annonceTeintes(teintes.length);
-      // La plus récente reste visible quand les pastilles débordent
-      liste.scrollLeft = liste.scrollWidth;
+    function rendre(nombre) {
+      utiliser.textContent = libelleUtiliser(nombre);
+      utiliser.disabled = nombre === 0;
+      annonce.textContent = annonceTeintes(nombre);
     }
 
-    rendre();
+    rendre(0);
 
     return {
       element: barre,
-      definir: function (suivantes) {
-        teintes = suivantes;
-        rendre();
-        couleursTeintes.chargerCouleurs(options.origineApp, teintes.map(function (t) { return t.handle; }), rendre);
-      },
+      /** Essais retenus (ordre d'application) : seul leur nombre est rendu. */
+      definir: function (teintes) { rendre(teintes.length); },
     };
   }
 
@@ -990,8 +932,9 @@
   }
 
   /**
-   * Ouvre le simulateur en surimpression plein écran : zone Wizart en haut,
-   * barre Colibri en bas, toujours visible.
+   * Ouvre le simulateur en surimpression plein écran : barre Colibri en haut,
+   * toujours visible, zone Wizart dessous (retours de Colibri du 23/11,
+   * décision du 07/12).
    * options : { origineApp, token, piece, teinte, essai, retour, origine, surSelection(handles), surFermeture() }
    * (`essai` : ESSAI_PHOTO, galerie, ou ESSAI_EXEMPLE, pièce d'exemple, par défaut ;
    * `retour` : RETOUR_BOUTIQUE ou RETOUR_CALCULATEUR, libellé du retour ;
@@ -1044,7 +987,6 @@
     var session = {};
     var teintes = [];
     var barre = creerBarre({
-      origineApp: options.origineApp,
       retour: options.retour,
       surFermer: function () { fermerPar(SORTIE_BARRE); },
       surUtiliser: function () {
@@ -1054,7 +996,7 @@
 
     ombre.appendChild(creer('div', {
       class: 'surimpression', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Simulateur Colibri',
-    }, [zone, barre.element]));
+    }, [barre.element, zone]));
     document.body.appendChild(hote);
 
     var visualiseur = null;
@@ -1098,8 +1040,9 @@
       options.surSelection(handles);
     }
 
-    // Application mesurée : type de la référence renvoyé par l'app (le même
-    // appel que la pastille), place dans « Vos essais » au moment de l'action
+    // Application mesurée : type de la référence renvoyé par l'app
+    // (`/api/embed/teintes`), place dans la liste des essais au moment de
+    // l'action
     function mesurerApplication(teinte, rang) {
       var parametres = {
         origine: origine,
@@ -1107,7 +1050,7 @@
         rang_essai: rang,
       };
       mesure.envoyer('simulateur_produit_applique', avantDelai(
-        couleursTeintes.quandConnue(options.origineApp, teinte.handle), DELAI_TYPE_PRODUIT_MS, null
+        typesReferences.quandConnue(options.origineApp, teinte.handle), DELAI_TYPE_PRODUIT_MS, null
       ).then(function (reference) {
         parametres.type_produit = typeProduit(reference);
         return parametres;
@@ -1126,6 +1069,8 @@
         rangs.push(teintes.length);
       });
       barre.definir(teintes);
+      // Types demandés en un lot, comme au rendu des anciennes pastilles
+      typesReferences.charger(options.origineApp, teintes.map(function (t) { return t.handle; }));
       appliquees.forEach(function (teinte, index) { mesurerApplication(teinte, rangs[index]); });
     }
 
@@ -1520,11 +1465,9 @@
     retenirTeinte: retenirTeinte,
     libelleUtiliser: libelleUtiliser,
     annonceTeintes: annonceTeintes,
-    lireHex: lireHex,
-    lireImage: lireImage,
     lireReference: lireReference,
     urlTeintes: urlTeintes,
-    creerCouleursTeintes: creerCouleursTeintes,
+    creerTypesReferences: creerTypesReferences,
     evenementsEcoutes: evenementsEcoutes,
     evenementsMesures: evenementsMesures,
     MESURES_CALCULATEUR: MESURES_CALCULATEUR,
@@ -1546,6 +1489,7 @@
     RETOUR_BOUTIQUE: RETOUR_BOUTIQUE,
     RETOUR_CALCULATEUR: RETOUR_CALCULATEUR,
     LOGO_COLIBRI: LOGO_COLIBRI,
+    LIBELLE_BARRE: LIBELLE_BARRE,
     libelleRetour: libelleRetour,
     demarrer: demarrer,
   };
