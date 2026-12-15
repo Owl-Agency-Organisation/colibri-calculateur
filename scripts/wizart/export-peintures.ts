@@ -26,13 +26,20 @@
  * Toutes les teintes des familles retenues par la popup couleur
  * (`selectionnerCollectionsTeintes` de lib/collectionsTeintes.ts : familles
  * « Les … » hors laques et sélections, plus Schmidt X Colibri), sans
- * échantillonnage ni plafond, dans l'ordre de la popup. Une teinte présente
- * dans plusieurs collections ne sort qu'une fois (`unique_sku_id` = handle) :
- * la première dans l'ordre de la popup la garde, les doublons sont listés dans
- * le rapport. Même gabarit (31 colonnes), mêmes aplats, même BRAND_NAME.
+ * échantillonnage ni plafond, dans l'ordre de la popup. Une ligne par couple
+ * (teinte, collection) : une teinte présente dans plusieurs collections sort
+ * une fois par collection, avec le même `unique_sku_id` (handle). Les lignes
+ * sont découpées en passes aux identifiants uniques : passe 1 = première
+ * collection de chaque teinte, passe 2 = deuxième collection des teintes qui
+ * en ont au moins deux, etc. Même gabarit (31 colonnes), mêmes aplats, même
+ * BRAND_NAME.
  *
- * Sorties : scripts/wizart/out/colibri-peintures-complet.{csv,md}
- *           scripts/wizart/out/colibri-peintures-complet-aplats.zip
+ * Sorties : scripts/wizart/out/colibri-peintures-complet-passe-N.csv
+ *           scripts/wizart/out/colibri-peintures-complet-passe-N-aplats.zip
+ *           scripts/wizart/out/colibri-peintures-complet.md
+ * Les fichiers de passe d'un export précédent (et les anciens
+ * colibri-peintures-complet.csv / -aplats.zip, dédoublonnés) sont supprimés
+ * avant l'écriture, pour ne jamais importer une passe périmée.
  *
  * scripts/wizart/out/ n'est pas versionné (.gitignore).
  */
@@ -60,9 +67,9 @@ const CSV_FILE = 'colibri-peintures-echantillon.csv';
 const REPORT_FILE = 'colibri-peintures-echantillon.md';
 const ZIP_FILE = 'colibri-peintures-aplats.zip';
 
-const COMPLETE_CSV_FILE = 'colibri-peintures-complet.csv';
 const COMPLETE_REPORT_FILE = 'colibri-peintures-complet.md';
-const COMPLETE_ZIP_FILE = 'colibri-peintures-complet-aplats.zip';
+// Sorties de l'ancien export dédoublonné (avant le 15/12/2026), supprimées s'il en reste
+const LEGACY_COMPLETE_FILES = ['colibri-peintures-complet.csv', 'colibri-peintures-complet-aplats.zip'];
 
 // Catalogue complet : toutes les collections, filtrées et triées comme la popup
 const ALL_COLLECTIONS_QUERY = `
@@ -248,24 +255,41 @@ async function exportCatalogue(): Promise<void> {
   }
 
   const catalogue = common.buildPaintCatalogue(withProducts);
-  const csv = common.toCsv(common.PAINT_COLUMNS, catalogue.rows.map(common.toPaintRow));
-  const csvPath = common.writeOutput(COMPLETE_CSV_FILE, csv);
 
-  const zip = aplats.zipStore(
-    catalogue.rows.map((row) => ({ name: common.aplatFileName(row.handle), data: aplats.solidPng(row.hex) })),
+  const removed = common.removeOutputs(
+    (fileName) => common.PAINT_COMPLETE_PASS_FILE.test(fileName) || LEGACY_COMPLETE_FILES.includes(fileName),
   );
-  const zipPath = common.writeOutput(COMPLETE_ZIP_FILE, zip);
+
+  const passOutputs: { csvPath: string; zipPath: string; rows: number }[] = [];
+  catalogue.passes.forEach((rows, index) => {
+    const files = common.paintCompletePassFiles(index + 1);
+    const csv = common.toCsv(common.PAINT_COLUMNS, rows.map(common.toPaintRow));
+    const zip = aplats.zipStore(
+      common.paintAplatEntries(rows).map((entry) => ({ name: entry.name, data: aplats.solidPng(entry.hex) })),
+    );
+    passOutputs.push({
+      csvPath: common.writeOutput(files.csv, csv),
+      zipPath: common.writeOutput(files.zip, zip),
+      rows: rows.length,
+    });
+  });
 
   const reportPath = common.writeOutput(
     COMPLETE_REPORT_FILE,
     buildCatalogueReport({ catalogue, excludedCollections }),
   );
 
-  console.log(`✔ ${catalogue.rows.length} teinte(s) exportée(s) depuis ${collections.length} collection(s)`);
-  console.log(`✔ ${catalogue.exclusions.length} produit(s) exclu(s) (hex absent ou invalide)`);
-  console.log(`✔ ${catalogue.duplicates.length} doublon(s) écarté(s) (teinte déjà retenue dans une autre collection)`);
-  console.log(`→ ${path.relative(process.cwd(), csvPath)}`);
-  console.log(`→ ${path.relative(process.cwd(), zipPath)} (${catalogue.rows.length} aplat(s) PNG)`);
+  console.log(
+    `✔ ${catalogue.rows.length} ligne(s) exportée(s), ${catalogue.distinctShades} teinte(s) distincte(s), depuis ${collections.length} collection(s)`,
+  );
+  console.log(`✔ ${catalogue.multiCollections.length} teinte(s) présente(s) dans plusieurs collections`);
+  console.log(`✔ ${catalogue.exclusions.length} ligne(s) exclue(s) (hex absent ou invalide)`);
+  if (removed.length > 0) console.log(`✔ Sorties d'un export précédent supprimées : ${removed.join(', ')}`);
+  passOutputs.forEach((output, index) => {
+    console.log(`→ Passe ${index + 1} : ${output.rows} ligne(s)`);
+    console.log(`  ${path.relative(process.cwd(), output.csvPath)}`);
+    console.log(`  ${path.relative(process.cwd(), output.zipPath)} (${output.rows} aplat(s) PNG)`);
+  });
   console.log(`→ ${path.relative(process.cwd(), reportPath)}`);
 }
 
@@ -284,30 +308,72 @@ function buildCatalogueReport(input: {
     'Règle : toutes les teintes des familles affichées dans la popup couleur du calculateur (`selectionnerCollectionsTeintes`, lib/collectionsTeintes.ts : collections « Les … » hors laques et sélections thématiques, plus « Schmidt X Colibri »), sans échantillonnage ni plafond, dans l\'ordre de la popup.',
   );
   lines.push(
-    'Une teinte présente dans plusieurs collections n\'est exportée qu\'une fois (`unique_sku_id` = handle), dans la première collection selon l\'ordre de la popup.',
-  );
-  lines.push('');
-  lines.push(`**${catalogue.rows.length} teinte(s)** exportée(s) dans \`${COMPLETE_CSV_FILE}\`.`);
-  lines.push('');
-  lines.push(
-    `Aplats : \`${COMPLETE_ZIP_FILE}\` contient ${catalogue.rows.length} image(s) PNG unie(s) ${aplats.APLAT_SIZE}×${aplats.APLAT_SIZE} (RGB), une par teinte, nommée \`{handle}.png\` à la racine de l'archive. La colonne \`product_image\` reprend le handle sans extension. À importer dans le PIM avec le CSV (mapping par défaut).`,
+    'Une ligne par couple (teinte, collection) : une teinte présente dans plusieurs collections sort une fois par collection, avec le même `unique_sku_id` (handle) et `collection_name` = titre de la collection de la ligne.',
   );
   lines.push('');
 
-  lines.push('## Teintes par famille');
+  lines.push('## Totaux');
+  lines.push('');
+  lines.push(`- **${catalogue.rows.length} ligne(s)** exportée(s)`);
+  lines.push(`- **${catalogue.distinctShades} teinte(s) distincte(s)** (handles uniques)`);
+  lines.push(`- ${catalogue.multiCollections.length} teinte(s) présente(s) dans plusieurs collections`);
+  lines.push(`- ${catalogue.passes.length} passe(s) d'import`);
+  lines.push('');
+
+  lines.push('## Passes d\'import');
+  lines.push('');
+  lines.push(
+    'Chaque passe a des `unique_sku_id` uniques. Passe 1 = première collection de chaque teinte (ordre de la popup), passe 2 = deuxième collection des teintes qui en ont au moins deux, et ainsi de suite.',
+  );
+  lines.push('');
+  lines.push('| Passe | Lignes | CSV | ZIP des aplats |');
+  lines.push('| ---: | ---: | --- | --- |');
+  catalogue.passes.forEach((rows, index) => {
+    const files = common.paintCompletePassFiles(index + 1);
+    lines.push(`| ${index + 1} | ${rows.length} | \`${files.csv}\` | \`${files.zip}\` |`);
+  });
+  lines.push(`| **Total** | ${catalogue.rows.length} | | |`);
+  lines.push('');
+  lines.push(
+    'Procédure : importer les passes **dans l\'ordre** (1, 2, …), chacune avec son ZIP, dans le PIM Wizart (mapping par défaut). Le PIM saute une ligne déjà présente dans la même collection : les teintes déjà importées (import n° 81043) ne sont pas dupliquées.',
+  );
+  lines.push('');
+  lines.push(
+    `Aplats : chaque ZIP contient exactement les aplats des handles de sa passe, PNG unis ${aplats.APLAT_SIZE}×${aplats.APLAT_SIZE} (RGB) nommés \`{handle}.png\` à la racine de l'archive. La colonne \`product_image\` reprend le handle sans extension.`,
+  );
+  lines.push('');
+
+  lines.push('## Lignes par famille');
   lines.push('');
   lines.push('Ordre de la popup couleur.');
   lines.push('');
-  lines.push('| Famille | Produits | Exportées | Doublons | Hex absent ou invalide |');
-  lines.push('| --- | ---: | ---: | ---: | ---: |');
+  lines.push('| Famille | Produits | Lignes exportées | Hex absent ou invalide |');
+  lines.push('| --- | ---: | ---: | ---: |');
   for (const count of catalogue.collections) {
-    lines.push(
-      `| ${mdCell(count.title)} | ${count.products} | ${count.exported} | ${count.duplicates} | ${count.excluded} |`,
-    );
+    lines.push(`| ${mdCell(count.title)} | ${count.products} | ${count.exported} | ${count.excluded} |`);
   }
-  const total = (key: 'products' | 'exported' | 'duplicates' | 'excluded') =>
+  const total = (key: 'products' | 'exported' | 'excluded') =>
     catalogue.collections.reduce((sum, count) => sum + count[key], 0);
-  lines.push(`| **Total** | ${total('products')} | ${total('exported')} | ${total('duplicates')} | ${total('excluded')} |`);
+  lines.push(`| **Total** | ${total('products')} | ${total('exported')} | ${total('excluded')} |`);
+  lines.push('');
+
+  lines.push('## Teintes présentes dans plusieurs collections');
+  lines.push('');
+  if (catalogue.multiCollections.length === 0) {
+    lines.push('Aucune teinte présente dans plusieurs collections.');
+  } else {
+    lines.push(
+      'Une ligne par collection, même `unique_sku_id`. Les collections sont dans l\'ordre de la popup : la n-ième sort dans la passe n.',
+    );
+    lines.push('');
+    lines.push('| Teinte | Handle | Collections |');
+    lines.push('| --- | --- | --- |');
+    for (const shade of catalogue.multiCollections) {
+      lines.push(
+        `| ${mdCell(shade.title)} | \`${shade.handle}\` | ${shade.collections.map(mdCell).join(', ')} |`,
+      );
+    }
+  }
   lines.push('');
 
   lines.push('## Exclusions');
@@ -315,30 +381,13 @@ function buildCatalogueReport(input: {
   if (catalogue.exclusions.length === 0) {
     lines.push('Aucun produit exclu : tous les produits ont un hex valide.');
   } else {
-    lines.push('Produits sans `custom.code_hexadecimal` exploitable (aucun aplat possible) :');
+    lines.push('Produits sans `custom.code_hexadecimal` exploitable (aucun aplat possible), une ligne par collection :');
     lines.push('');
     lines.push('| Famille | Produit | Handle | Raison |');
     lines.push('| --- | --- | --- | --- |');
     for (const exclusion of catalogue.exclusions) {
       lines.push(
         `| ${mdCell(exclusion.collectionTitle)} | ${mdCell(exclusion.title)} | \`${exclusion.handle}\` | ${mdCell(exclusion.reason)} |`,
-      );
-    }
-  }
-  lines.push('');
-
-  lines.push('## Doublons');
-  lines.push('');
-  if (catalogue.duplicates.length === 0) {
-    lines.push('Aucune teinte présente dans plusieurs collections.');
-  } else {
-    lines.push('Teintes présentes dans plusieurs collections, exportées une seule fois (première collection dans l\'ordre de la popup) :');
-    lines.push('');
-    lines.push('| Teinte | Handle | Écartée de | Retenue dans |');
-    lines.push('| --- | --- | --- | --- |');
-    for (const duplicate of catalogue.duplicates) {
-      lines.push(
-        `| ${mdCell(duplicate.title)} | \`${duplicate.handle}\` | ${mdCell(duplicate.collectionTitle)} | ${mdCell(duplicate.keptIn)} |`,
       );
     }
   }
