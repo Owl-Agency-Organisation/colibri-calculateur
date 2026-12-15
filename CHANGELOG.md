@@ -7,6 +7,54 @@ et ce projet adhère au [Semantic Versioning](https://semver.org/lang/fr/).
 
 ## [Non publié]
 
+### Simulateur : teintes présentes dans plusieurs collections (retour du 15/12)
+
+#### Corrigé
+- **Export Wizart du catalogue complet sans dédoublonnage**
+  (`pnpm wizart:export-peintures --complet`) : une ligne par couple (teinte,
+  collection) pour toutes les collections de la popup couleur, Schmidt X
+  Colibri comprise. `unique_sku_id` = handle sur chaque ligne,
+  `collection_name` = titre de la collection de la ligne, reste du mapping à
+  31 colonnes inchangé. Avant, une teinte de plusieurs collections ne sortait
+  qu'une fois (première collection dans l'ordre de la popup) : Tolosa
+  manquait dans Les Terracottas (4 teintes sur 12 dans le simulateur) et
+  Schmidt X Colibri n'existait pas dans le simulateur.
+- Constat du 15/12 sur le catalogue en ligne du simulateur : le PIM accepte
+  le même `unique_sku_id` dans plusieurs collections (Fauve, Gloine, Schmidt
+  Celest) et saute une ligne déjà présente dans la même collection (import
+  n° 79320). Pas de suffixe d'identifiant, aucun changement côté app.
+
+#### Modifié
+- **Sorties découpées en passes** aux identifiants uniques : passe 1 =
+  première collection de chaque teinte, passe 2 = deuxième collection des
+  teintes qui en ont au moins deux, etc. Fichiers
+  `colibri-peintures-complet-passe-N.csv` et
+  `colibri-peintures-complet-passe-N-aplats.zip` (uniquement les aplats de la
+  passe), plus `colibri-peintures-complet.md`. Les passes d'un export
+  précédent et les anciens `colibri-peintures-complet.csv` /
+  `-aplats.zip` sont supprimés de `out/` avant l'écriture.
+- **Rapport** : la section « Doublons » est remplacée par la liste des
+  teintes présentes dans plusieurs collections (teinte, collections) ; totaux
+  des lignes, des teintes distinctes, des lignes par famille et par passe ;
+  procédure d'import des passes. Exclusions (hex absent) inchangées, listées
+  une fois par collection.
+
+#### Inchangé
+- Mode échantillon, application (`app/`, `components/`, `lib/`, `embed/`) :
+  le simulateur renvoie toujours le handle.
+
+#### Tests
+- `scripts/wizart/common.test.ts` : une teinte dans deux collections sort sur
+  deux lignes avec le même `unique_sku_id`, dans deux passes différentes ;
+  identifiants uniques dans chaque passe ; chaque ZIP de passe contient
+  exactement les aplats de sa passe ; Schmidt X Colibri a ses lignes ;
+  exclusions par collection ; noms des fichiers de passe.
+
+#### Documentation
+- `scripts/wizart/README.md` (section « Catalogue complet ») : nouvelle règle,
+  constat du 15/12 sur le PIM, procédure de réimport (passes dans l'ordre,
+  chacune avec son ZIP).
+
 ### Simulateur : retours de Colibri du 23/11 (décision du 07/12)
 
 #### Modifié

@@ -41,14 +41,15 @@ Sorties (générées dans `out/`, à ne pas commiter) :
 | `out/colibri-peintures-echantillon.csv` | Gabarit PAINT, mapping par défaut (31 colonnes), UTF-8 sans BOM, virgule, fins de ligne CRLF |
 | `out/colibri-peintures-aplats.zip` | Un aplat PNG 1000×1000 RGB uni par teinte, nommé `{handle}.png`, archive plate |
 | `out/colibri-peintures-echantillon.md` | Échantillon lisible (collection, teinte, rôle, hex, handle), mention du ZIP + rapport des exclusions |
-| `out/colibri-peintures-complet.csv` | `--complet` : même gabarit PAINT (31 colonnes), toutes les teintes des familles de la popup couleur |
-| `out/colibri-peintures-complet-aplats.zip` | `--complet` : un aplat par teinte exportée, même format que l'échantillon |
-| `out/colibri-peintures-complet.md` | `--complet` : teintes par famille, exclusions (hex absent), doublons, collections « Les … » hors catalogue |
+| `out/colibri-peintures-complet-passe-N.csv` | `--complet` : même gabarit PAINT (31 colonnes), une ligne par couple (teinte, collection), découpé en passes aux `unique_sku_id` uniques |
+| `out/colibri-peintures-complet-passe-N-aplats.zip` | `--complet` : les aplats des handles de la passe N, même format que l'échantillon |
+| `out/colibri-peintures-complet.md` | `--complet` : totaux (lignes, teintes distinctes, lignes par famille et par passe), procédure d'import, teintes présentes dans plusieurs collections, exclusions (hex absent), collections « Les … » hors catalogue |
 | `out/colibri-papiers-peints.csv` | Gabarit WALLPAPER, une ligne par coloris (variante « Lé ») |
 | `out/colibri-papiers-peints.md` | Repérage, lignes et signalements, fichier manuel, vérification des textures |
 
 Tests : `pnpm test` — `scripts/wizart/common.test.ts` (hex, luminance,
-sélection, catalogue complet, mapping PAINT, CSV, conversion des largeurs),
+sélection, catalogue complet et passes, mapping PAINT, CSV, conversion des
+largeurs),
 `scripts/wizart/aplats.test.ts` (PNG et ZIP relus octet par octet : ouverture,
 nombre d'entrées, noms, CRC, pixels) et `scripts/wizart/papiers-peints.test.ts`
 (12 lignes, largeurs, liens, fichier manuel, textures).
@@ -95,17 +96,66 @@ la popup couleur du calculateur, pas seulement l'échantillon.
   recherche) puis passées par cette règle, comme le fait l'app.
 - **Teintes** : toutes, dans l'ordre de chaque collection, **sans
   échantillonnage ni plafond**.
-- **Doublons** : une teinte présente dans plusieurs collections ne sort qu'une
-  fois (`unique_sku_id` = handle) ; la première collection dans l'ordre de la
-  popup la garde, les autres apparitions sont listées dans le rapport
-  (« Doublons »).
+- **Une ligne par couple (teinte, collection)** (depuis le 15/12/2026) :
+  une teinte présente dans plusieurs collections sort une fois **par
+  collection**, avec `unique_sku_id` = handle sur chaque ligne et
+  `collection_name` = titre de la collection de la ligne. Le reste du mapping
+  ne change pas. Schmidt X Colibri a donc ses lignes, même quand toutes ses
+  teintes sont aussi dans une famille de couleur.
+- **Passes d'import** : on ne sait pas si le PIM accepte deux fois le même
+  `unique_sku_id` dans un même fichier. La sortie est donc découpée en
+  passes, chacune aux identifiants uniques : passe 1 = première collection de
+  chaque teinte (ordre de la popup), passe 2 = deuxième collection des
+  teintes qui en ont au moins deux, et ainsi de suite. Chaque passe a son CSV
+  et son ZIP, qui contient exactement les aplats des handles de la passe.
 - **Exclusions** : comme l'échantillon, un produit sans hex valide n'a pas
-  d'aplat ; il est exclu et listé avec sa raison.
+  d'aplat ; il est exclu et listé avec sa raison (une fois par collection où
+  il apparaît).
 - **Format** : même mapping par défaut à 31 colonnes (`PAINT_COLUMNS`,
   `toPaintRow`), mêmes aplats PNG, `BRAND_NAME` inchangé (`Colibri Peinture`).
-- **Sorties** : `colibri-peintures-complet.csv`, `colibri-peintures-complet.md`,
-  `colibri-peintures-complet-aplats.zip`, dans `out/` (non versionné). Le mode
-  échantillon et ses fichiers ne changent pas.
+- **Sorties** : `colibri-peintures-complet-passe-N.csv`,
+  `colibri-peintures-complet-passe-N-aplats.zip` et
+  `colibri-peintures-complet.md`, dans `out/` (non versionné). Les fichiers
+  de passe d'un export précédent, et les anciens
+  `colibri-peintures-complet.csv` / `colibri-peintures-complet-aplats.zip`
+  (dédoublonnés), sont supprimés avant l'écriture : une passe périmée ne peut
+  pas être importée par erreur. Le mode échantillon et ses fichiers ne
+  changent pas.
+- **Rapport** : totaux (lignes, teintes distinctes, lignes par famille, lignes
+  par passe), liste des teintes présentes dans plusieurs collections (teinte,
+  collections dans l'ordre des passes), exclusions, collections « Les … »
+  écartées.
+
+**Pourquoi (retour de Colibri du 15/12/2026)** : des teintes manquaient dans
+les collections du simulateur. Exemple : Tolosa était dans Les Roses mais pas
+dans Les Terracottas (4 teintes sur 12 dans le simulateur, 12 sur la
+boutique). Jusque-là, une teinte présente dans plusieurs collections ne
+sortait qu'une fois, gardée par la première collection dans l'ordre de la
+popup : la collection « Schmidt X Colibri » n'existait pas dans le simulateur,
+toutes ses teintes ayant été gardées par une famille de couleur.
+
+**Constat du 15/12/2026 sur le catalogue en ligne du simulateur** : le PIM
+accepte le même `unique_sku_id` dans plusieurs collections. Fauve
+(`fauve-peinture-biosourcee-murs-et-plafonds`) est à la fois dans Les Bruns
+et Les Oranges avec le même `vendor_code` ; idem Gloine (Les Blancs teintés et
+Les Oranges) et Schmidt Celest (Les Blancs teintés et Les Gris). Le PIM saute
+à l'import une ligne déjà présente dans la même collection (import n° 79320).
+Donc pas de suffixe d'identifiant et aucun changement côté app : le
+simulateur renvoie toujours le handle.
+
+**Procédure de réimport** :
+
+1. `pnpm wizart:export-peintures --complet` (le rapport donne le nombre de
+   passes et de lignes par passe).
+2. Importer les passes **dans l'ordre** (1, 2, 3…), chacune avec **son** ZIP
+   (`colibri-peintures-complet-passe-N.csv` +
+   `colibri-peintures-complet-passe-N-aplats.zip`), mapping par défaut.
+3. Le PIM saute les lignes déjà présentes dans la même collection : les
+   teintes déjà importées (import n° 81043 du 07/12) ne sont pas dupliquées,
+   seules les lignes manquantes (teinte dans sa deuxième, troisième…
+   collection) sont ajoutées.
+4. Vérifier dans le simulateur les collections signalées (Les Terracottas : 12
+   teintes, Schmidt X Colibri présente).
 
 Une option inconnue (`--complete`…) arrête le script au lieu de lancer
 l'échantillon sans le dire.
@@ -245,8 +295,9 @@ des textures.
 
 - **Handle comme identifiant des teintes** (`unique_sku_id`) : stable,
   unique, lisible, et il reconstruit l'URL produit. Une teinte = un produit :
-  ses variantes (contenance, finition) partagent la même couleur, une ligne
-  par produit suffit.
+  ses variantes (contenance, finition) partagent la même couleur. Une ligne
+  par produit et par collection (15/12/2026) : le même handle sert dans
+  chaque collection de la teinte, le PIM l'accepte.
 - **SKU de la variante « Lé » comme identifiant des papiers peints**
   (21/10/2026) : un produit = un motif en plusieurs coloris, une ligne par
   coloris.
@@ -283,7 +334,10 @@ des textures.
 1. Importer `colibri-peintures-echantillon.csv` avec
    `colibri-peintures-aplats.zip` dans le PIM Wizart (mapping par défaut) et
    vérifier le rendu de quelques teintes claires et foncées sur photo réelle.
-2. Papiers peints : à chaque nouveau coloris, compléter `papiers-peints.json`
+2. Catalogue complet : importer les passes dans l'ordre, chacune avec son ZIP
+   (voir « Procédure de réimport »), puis vérifier Les Terracottas et
+   Schmidt X Colibri dans le simulateur.
+3. Papiers peints : à chaque nouveau coloris, compléter `papiers-peints.json`
    depuis les fichiers de Colibri, préparer la texture (`{sku}.png`), vérifier
    avec `--textures`, puis importer le ZIP des textures et le CSV (fait pour
    les 12 coloris le 22/10/2026).
