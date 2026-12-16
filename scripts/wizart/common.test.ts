@@ -1,17 +1,22 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
-import { selectionnerCollectionsTeintes } from '@/lib/collectionsTeintes';
+import { COLLECTION_SCHMIDT, selectionnerCollectionsTeintes } from '@/lib/collectionsTeintes';
+
+import { solidPng, zipStore } from './aplats';
 
 import {
   BRAND_NAME,
   PAINT_COLUMNS,
+  PAINT_COMPLETE_PASS_FILE,
   PAINT_EXCLUDED_COLLECTIONS,
   aplatFileName,
   buildPaintCatalogue,
   buildPaintSample,
   csvCell,
   normalizeHex,
+  paintAplatEntries,
+  paintCompletePassFiles,
   pickExtremesAndMedian,
   relativeLuminance,
   toCsv,
@@ -244,27 +249,110 @@ describe('export peintures — catalogue complet (--complet)', () => {
     ]);
   });
 
-  it('une teinte de plusieurs collections ne sort qu’une fois, dans la première selon l’ordre reçu ; doublons listés', () => {
+  it('une teinte dans deux collections sort sur deux lignes, même unique_sku_id, dans deux passes différentes', () => {
     const resultat = buildPaintCatalogue([
-      collection('Les Beiges', [produit('lin'), produit('sable')]),
-      collection('Les Blancs', [produit('lin'), produit('craie')]),
-      collection('Schmidt X Colibri', [produit('sable'), produit('schmidt-1')]),
+      collection('Les Roses', [produit('tolosa'), produit('rose-1')]),
+      collection('Les Terracottas', [produit('tolosa'), produit('terra-1')]),
     ]);
-    expect(resultat.rows.map((r) => [r.handle, r.collectionTitle])).toEqual([
-      ['lin', 'Les Beiges'],
-      ['sable', 'Les Beiges'],
-      ['craie', 'Les Blancs'],
-      ['schmidt-1', 'Schmidt X Colibri'],
+    const lignesTolosa = resultat.rows.filter((r) => r.handle === 'tolosa');
+    expect(lignesTolosa.map((r) => r.collectionTitle)).toEqual(['Les Roses', 'Les Terracottas']);
+    const csvTolosa = lignesTolosa.map(toPaintRow);
+    expect(csvTolosa.map((r) => [r.unique_sku_id, r.product_image, r.collection_name])).toEqual([
+      ['tolosa', 'tolosa', 'Les Roses'],
+      ['tolosa', 'tolosa', 'Les Terracottas'],
     ]);
-    expect(resultat.duplicates).toEqual([
-      { handle: 'lin', title: 'Teinte lin', collectionTitle: 'Les Blancs', keptIn: 'Les Beiges' },
-      { handle: 'sable', title: 'Teinte sable', collectionTitle: 'Schmidt X Colibri', keptIn: 'Les Beiges' },
+    // Passe 1 = première collection de chaque teinte, passe 2 = deuxième collection
+    expect(resultat.passes.map((passe) => passe.map((r) => [r.handle, r.collectionTitle]))).toEqual([
+      [
+        ['tolosa', 'Les Roses'],
+        ['rose-1', 'Les Roses'],
+        ['terra-1', 'Les Terracottas'],
+      ],
+      [['tolosa', 'Les Terracottas']],
     ]);
-    expect(resultat.collections.map((c) => c.duplicates)).toEqual([0, 1, 1]);
-    expect(new Set(resultat.rows.map((r) => r.handle)).size).toBe(resultat.rows.length);
+    expect(resultat.rows).toHaveLength(4);
+    expect(resultat.distinctShades).toBe(3);
+    expect(resultat.multiCollections).toEqual([
+      { handle: 'tolosa', title: 'Teinte tolosa', collections: ['Les Roses', 'Les Terracottas'] },
+    ]);
+    expect(resultat.collections.map((c) => [c.title, c.products, c.exported])).toEqual([
+      ['Les Roses', 2, 2],
+      ['Les Terracottas', 2, 2],
+    ]);
   });
 
-  it('ordre de la popup couleur : familles A→Z puis Schmidt X Colibri décident de la collection gardée', () => {
+  it('chaque passe a des identifiants uniques et les passes couvrent toutes les lignes', () => {
+    const resultat = buildPaintCatalogue([
+      collection('Les Blancs teintés', [produit('gloine'), produit('celest'), produit('lin')]),
+      collection('Les Bruns', [produit('fauve'), produit('lin')]),
+      collection('Les Gris', [produit('celest'), produit('lin')]),
+      collection('Les Oranges', [produit('fauve'), produit('gloine'), produit('lin')]),
+    ]);
+    expect(resultat.passes.map((passe) => passe.length)).toEqual([4, 4, 1, 1]);
+    for (const passe of resultat.passes) {
+      expect(new Set(passe.map((r) => r.handle)).size).toBe(passe.length);
+    }
+    expect(resultat.passes.flat()).toHaveLength(resultat.rows.length);
+    expect(new Set(resultat.passes.flat())).toEqual(new Set(resultat.rows));
+    // `lin` est dans 4 collections : une ligne par passe, dans l'ordre reçu
+    expect(resultat.passes.map((passe) => passe.find((r) => r.handle === 'lin')?.collectionTitle)).toEqual([
+      'Les Blancs teintés',
+      'Les Bruns',
+      'Les Gris',
+      'Les Oranges',
+    ]);
+    expect(resultat.distinctShades).toBe(4);
+    expect(resultat.multiCollections.map((m) => [m.handle, m.collections.length])).toEqual([
+      ['gloine', 2],
+      ['celest', 2],
+      ['lin', 4],
+      ['fauve', 2],
+    ]);
+  });
+
+  it('chaque ZIP de passe contient exactement les aplats de sa passe', () => {
+    const resultat = buildPaintCatalogue([
+      collection('Les Roses', [produit('tolosa', '#C47A6A'), produit('rose-1', '#F2C4C4')]),
+      collection('Les Terracottas', [produit('tolosa', '#C47A6A'), produit('terra-1', '#B5562F')]),
+    ]);
+    resultat.passes.forEach((passe, index) => {
+      // Même chaîne que le script : aplats de la passe → ZIP plat
+      const zip = zipStore(
+        paintAplatEntries(passe).map((entry) => ({ name: entry.name, data: solidPng(entry.hex, 4) })),
+      );
+      const entrees = readZipEntries(zip);
+      expect(entrees.map((e) => e.name), `passe ${index + 1}`).toEqual(passe.map((r) => aplatFileName(r.handle)));
+      for (const ligne of passe) {
+        const entree = entrees.find((e) => e.name === `${ligne.handle}.png`);
+        expect(entree?.data.equals(solidPng(ligne.hex, 4))).toBe(true);
+      }
+    });
+    expect(resultat.passes.map((passe) => passe.map((r) => aplatFileName(r.handle)))).toEqual([
+      ['tolosa.png', 'rose-1.png', 'terra-1.png'],
+      ['tolosa.png'],
+    ]);
+  });
+
+  it('Schmidt X Colibri a ses lignes, même si toutes ses teintes sont aussi dans des familles', () => {
+    const boutique = [
+      collection(COLLECTION_SCHMIDT, [produit('schmidt-celest'), produit('schmidt-lin')]),
+      collection('Les Gris', [produit('schmidt-celest'), produit('gris-1')]),
+      collection('Les Blancs teintés', [produit('schmidt-celest'), produit('schmidt-lin')]),
+    ];
+    const resultat = buildPaintCatalogue(selectionnerCollectionsTeintes(boutique));
+    const lignesSchmidt = resultat.rows.filter((r) => r.collectionTitle === COLLECTION_SCHMIDT);
+    expect(lignesSchmidt.map((r) => r.handle)).toEqual(['schmidt-celest', 'schmidt-lin']);
+    expect(lignesSchmidt.map(toPaintRow).map((r) => r.collection_name)).toEqual([COLLECTION_SCHMIDT, COLLECTION_SCHMIDT]);
+    expect(resultat.collections.find((c) => c.title === COLLECTION_SCHMIDT)?.exported).toBe(2);
+    // Schmidt X Colibri est en dernier : ses lignes sortent après les familles
+    expect(resultat.passes[1].map((r) => [r.handle, r.collectionTitle])).toEqual([
+      ['schmidt-celest', 'Les Gris'],
+      ['schmidt-lin', COLLECTION_SCHMIDT],
+    ]);
+    expect(resultat.passes[2].map((r) => [r.handle, r.collectionTitle])).toEqual([['schmidt-celest', COLLECTION_SCHMIDT]]);
+  });
+
+  it('ordre de la popup couleur : familles A→Z puis Schmidt X Colibri, laques et sélections écartées', () => {
     const boutique = [
       collection('Schmidt X Colibri', [produit('commune')]),
       collection('Les Verts', [produit('commune')]),
@@ -274,8 +362,16 @@ describe('export peintures — catalogue complet (--complet)', () => {
     ];
     const resultat = buildPaintCatalogue(selectionnerCollectionsTeintes(boutique));
     expect(resultat.collections.map((c) => c.title)).toEqual(['Les Bleus', 'Les Verts', 'Schmidt X Colibri']);
-    expect(resultat.rows.map((r) => [r.handle, r.collectionTitle])).toEqual([['commune', 'Les Bleus']]);
-    expect(resultat.duplicates.map((d) => d.collectionTitle)).toEqual(['Les Verts', 'Schmidt X Colibri']);
+    expect(resultat.rows.map((r) => [r.handle, r.collectionTitle])).toEqual([
+      ['commune', 'Les Bleus'],
+      ['commune', 'Les Verts'],
+      ['commune', 'Schmidt X Colibri'],
+    ]);
+    expect(resultat.passes.map((passe) => passe.map((r) => r.collectionTitle))).toEqual([
+      ['Les Bleus'],
+      ['Les Verts'],
+      ['Schmidt X Colibri'],
+    ]);
   });
 
   it('hex absent ou invalide : produit exclu avec sa raison, hex normalisé sinon', () => {
@@ -287,7 +383,20 @@ describe('export peintures — catalogue complet (--complet)', () => {
       { collectionTitle: 'Les Gris', handle: 'sans', title: 'Teinte sans', reason: 'metafield custom.code_hexadecimal absent' },
       { collectionTitle: 'Les Gris', handle: 'faux', title: 'Teinte faux', reason: 'hex invalide « gris »' },
     ]);
-    expect(resultat.collections[0]).toMatchObject({ products: 3, exported: 1, excluded: 2, duplicates: 0 });
+    expect(resultat.collections[0]).toMatchObject({ products: 3, exported: 1, excluded: 2 });
+  });
+
+  it('hex absent : exclu une fois par collection, jamais dans une passe', () => {
+    const resultat = buildPaintCatalogue([
+      collection('Les Roses', [produit('sans', null), produit('rose', '#F2C4C4')]),
+      collection('Les Terracottas', [produit('sans', null)]),
+    ]);
+    expect(resultat.exclusions.map((e) => [e.handle, e.collectionTitle])).toEqual([
+      ['sans', 'Les Roses'],
+      ['sans', 'Les Terracottas'],
+    ]);
+    expect(resultat.passes.flat().map((r) => r.handle)).toEqual(['rose']);
+    expect(resultat.multiCollections).toEqual([]);
   });
 
   it('même mapping par défaut à 31 colonnes et même BRAND_NAME que l’échantillon', () => {
@@ -305,11 +414,25 @@ describe('export peintures — catalogue complet (--complet)', () => {
     expect(toCsv(PAINT_COLUMNS, [row]).split('\r\n')[1].split(',')).toHaveLength(31);
   });
 
+  it('fichiers de passe numérotés à partir de 1, distincts de l’échantillon', () => {
+    expect(paintCompletePassFiles(1)).toEqual({
+      csv: 'colibri-peintures-complet-passe-1.csv',
+      zip: 'colibri-peintures-complet-passe-1-aplats.zip',
+    });
+    expect(paintCompletePassFiles(12).zip).toBe('colibri-peintures-complet-passe-12-aplats.zip');
+    expect(() => paintCompletePassFiles(0)).toThrow(/Numéro de passe invalide/);
+    // Nettoyage des passes d'un export précédent : uniquement ces fichiers
+    expect(PAINT_COMPLETE_PASS_FILE.test('colibri-peintures-complet-passe-4.csv')).toBe(true);
+    expect(PAINT_COMPLETE_PASS_FILE.test('colibri-peintures-complet-passe-4-aplats.zip')).toBe(true);
+    expect(PAINT_COMPLETE_PASS_FILE.test('colibri-peintures-complet.md')).toBe(false);
+    expect(PAINT_COMPLETE_PASS_FILE.test('colibri-peintures-echantillon.csv')).toBe(false);
+    expect(PAINT_COMPLETE_PASS_FILE.test('colibri-peintures-aplats.zip')).toBe(false);
+  });
+
   it('sorties distinctes de l’échantillon, non versionnées (scripts/wizart/out/ ignoré)', () => {
     const script = readFileSync(new URL('./export-peintures.ts', import.meta.url), 'utf8');
-    expect(script).toContain("'colibri-peintures-complet.csv'");
+    expect(script).toContain('common.paintCompletePassFiles(index + 1)');
     expect(script).toContain("'colibri-peintures-complet.md'");
-    expect(script).toContain("'colibri-peintures-complet-aplats.zip'");
     // Mode échantillon inchangé
     expect(script).toContain("'colibri-peintures-echantillon.csv'");
     expect(script).toContain("'colibri-peintures-aplats.zip'");
@@ -317,3 +440,23 @@ describe('export peintures — catalogue complet (--complet)', () => {
     expect(gitignore.split(/\r?\n/)).toContain('/scripts/wizart/out/');
   });
 });
+
+/** Noms et contenus des entrées d'un ZIP plat (répertoire central). */
+function readZipEntries(archive: Buffer): { name: string; data: Buffer }[] {
+  const endOffset = archive.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+  const count = archive.readUInt16LE(endOffset + 10);
+  let cursor = archive.readUInt32LE(endOffset + 16);
+  const entries: { name: string; data: Buffer }[] = [];
+  for (let i = 0; i < count; i++) {
+    const size = archive.readUInt32LE(cursor + 20);
+    const nameLength = archive.readUInt16LE(cursor + 28);
+    const extraLength = archive.readUInt16LE(cursor + 30);
+    const commentLength = archive.readUInt16LE(cursor + 32);
+    const localOffset = archive.readUInt32LE(cursor + 42);
+    const name = archive.toString('utf8', cursor + 46, cursor + 46 + nameLength);
+    const dataStart = localOffset + 30 + archive.readUInt16LE(localOffset + 26) + archive.readUInt16LE(localOffset + 28);
+    entries.push({ name, data: archive.subarray(dataStart, dataStart + size) });
+    cursor += 46 + nameLength + extraLength + commentLength;
+  }
+  return entries;
+}

@@ -6,7 +6,7 @@
  * client Storefront (`lib/shopify.ts`) n'est chargé qu'à l'exécution, après
  * lecture du fichier d'environnement.
  */
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -247,27 +247,35 @@ export interface CatalogueExclusion {
   reason: string;
 }
 
-export interface CatalogueDuplicate {
+/** Teinte présente dans plusieurs collections : une ligne par collection. */
+export interface CatalogueMultiCollection {
   handle: string;
   title: string;
-  /** Collection où le produit apparaît de nouveau (écarté). */
-  collectionTitle: string;
-  /** Collection où il a été retenu (la première dans l'ordre de la popup). */
-  keptIn: string;
+  /** Collections de la teinte, dans l'ordre de la popup (= ordre des passes). */
+  collections: string[];
 }
 
 export interface CatalogueCollectionCount {
   title: string;
   handle: string;
   products: number;
+  /** Lignes exportées pour cette collection (une par teinte avec hex valide). */
   exported: number;
-  duplicates: number;
   excluded: number;
 }
 
 export interface CatalogueResult {
+  /** Toutes les lignes (teinte, collection), dans l'ordre de la popup. */
   rows: CatalogueShade[];
-  duplicates: CatalogueDuplicate[];
+  /**
+   * Lignes découpées en passes d'import : `passes[0]` = première collection
+   * de chaque teinte, `passes[1]` = deuxième collection des teintes qui en ont
+   * au moins deux, etc. Dans une passe, chaque handle n'apparaît qu'une fois.
+   */
+  passes: CatalogueShade[][];
+  /** Nombre de teintes distinctes exportées (handles uniques). */
+  distinctShades: number;
+  multiCollections: CatalogueMultiCollection[];
   exclusions: CatalogueExclusion[];
   collections: CatalogueCollectionCount[];
 }
@@ -276,15 +284,23 @@ export interface CatalogueResult {
  * Catalogue complet : toutes les teintes des collections reçues, sans
  * échantillonnage ni plafond. Les collections sont prises dans l'ordre
  * donné (celui de la popup couleur, `selectionnerCollectionsTeintes`), les
- * produits dans l'ordre de la collection. Un handle n'est exporté qu'une fois
- * (`unique_sku_id`) : la première collection le garde, les suivantes sont
- * listées en doublons. Un produit sans hex exploitable est exclu (aucun
- * aplat possible).
+ * produits dans l'ordre de la collection.
+ *
+ * Une ligne par couple (teinte, collection) : une teinte présente dans
+ * plusieurs collections sort une fois par collection, avec le même
+ * `unique_sku_id` (handle). Constat du 15/12/2026 sur le catalogue en ligne
+ * du simulateur : le PIM Wizart accepte le même `unique_sku_id` dans
+ * plusieurs collections. Faute de savoir s'il l'accepte deux fois dans un même
+ * fichier, les lignes sont découpées en passes aux identifiants uniques
+ * (voir `CatalogueResult.passes`).
+ *
+ * Un produit sans hex exploitable est exclu (aucun aplat possible), une fois
+ * par collection où il apparaît.
  */
 export function buildPaintCatalogue(collections: readonly CatalogueCollection[]): CatalogueResult {
-  const keptIn = new Map<string, string>();
   const rows: CatalogueShade[] = [];
-  const duplicates: CatalogueDuplicate[] = [];
+  const passes: CatalogueShade[][] = [];
+  const collectionsByHandle = new Map<string, { title: string; collections: string[] }>();
   const exclusions: CatalogueExclusion[] = [];
   const counts: CatalogueCollectionCount[] = [];
 
@@ -294,17 +310,14 @@ export function buildPaintCatalogue(collections: readonly CatalogueCollection[])
       handle: collection.handle,
       products: collection.products.length,
       exported: 0,
-      duplicates: 0,
       excluded: 0,
     };
+    // Garde-fou : un même handle deux fois dans une collection ne sort qu'une fois
+    const seenInCollection = new Set<string>();
     for (const product of collection.products) {
-      const owner = keptIn.get(product.handle);
-      if (owner !== undefined) {
-        duplicates.push({ handle: product.handle, title: product.title, collectionTitle: collection.title, keptIn: owner });
-        count.duplicates++;
-        continue;
-      }
-      keptIn.set(product.handle, collection.title);
+      if (seenInCollection.has(product.handle)) continue;
+      seenInCollection.add(product.handle);
+
       const hex = normalizeHex(product.rawHex);
       if (!hex) {
         exclusions.push({
@@ -316,19 +329,63 @@ export function buildPaintCatalogue(collections: readonly CatalogueCollection[])
         count.excluded++;
         continue;
       }
-      rows.push({
+
+      const row: CatalogueShade = {
         handle: product.handle,
         title: product.title,
         hex,
         imageUrl: product.imageUrl,
         collectionTitle: collection.title,
-      });
+      };
+      rows.push(row);
       count.exported++;
+
+      const entry = collectionsByHandle.get(product.handle) ?? { title: product.title, collections: [] };
+      entry.collections.push(collection.title);
+      collectionsByHandle.set(product.handle, entry);
+      // Rang de la collection pour cette teinte = numéro de passe (0 = passe 1)
+      const passIndex = entry.collections.length - 1;
+      (passes[passIndex] ??= []).push(row);
     }
     counts.push(count);
   }
 
-  return { rows, duplicates, exclusions, collections: counts };
+  const multiCollections: CatalogueMultiCollection[] = [...collectionsByHandle]
+    .filter(([, entry]) => entry.collections.length > 1)
+    .map(([handle, entry]) => ({ handle, title: entry.title, collections: entry.collections }));
+
+  return {
+    rows,
+    passes,
+    distinctShades: collectionsByHandle.size,
+    multiCollections,
+    exclusions,
+    collections: counts,
+  };
+}
+
+/** Fichiers de la passe `n` (à partir de 1) du catalogue complet. */
+export function paintCompletePassFiles(n: number): { csv: string; zip: string } {
+  if (!Number.isInteger(n) || n < 1) throw new Error(`Numéro de passe invalide : ${n}`);
+  return {
+    csv: `colibri-peintures-complet-passe-${n}.csv`,
+    zip: `colibri-peintures-complet-passe-${n}-aplats.zip`,
+  };
+}
+
+/** Fichiers de passe d'un export précédent (`colibri-peintures-complet-passe-N…`). */
+export const PAINT_COMPLETE_PASS_FILE = /^colibri-peintures-complet-passe-\d+(?:\.csv|-aplats\.zip)$/;
+
+/** Aplats d'un lot de lignes : un par handle, nommé `{handle}.png`. */
+export function paintAplatEntries(rows: readonly CatalogueShade[]): { name: string; hex: string }[] {
+  const seen = new Set<string>();
+  const entries: { name: string; hex: string }[] = [];
+  for (const row of rows) {
+    if (seen.has(row.handle)) continue;
+    seen.add(row.handle);
+    entries.push({ name: aplatFileName(row.handle), hex: row.hex });
+  }
+  return entries;
 }
 
 // ─── CSV / Markdown ─────────────────────────────────────────────────────────
@@ -364,6 +421,17 @@ export function writeOutput(fileName: string, content: string | Uint8Array): str
   if (typeof content === 'string') writeFileSync(filePath, content, 'utf8');
   else writeFileSync(filePath, content);
   return filePath;
+}
+
+/**
+ * Supprime de `out/` les sorties d'un export précédent qui répondent à
+ * `matches` (par exemple une passe 4 devenue inutile). Renvoie leurs noms.
+ */
+export function removeOutputs(matches: (fileName: string) => boolean): string[] {
+  if (!existsSync(WIZART_OUT_DIR)) return [];
+  const removed = readdirSync(WIZART_OUT_DIR).filter(matches).sort();
+  for (const fileName of removed) rmSync(path.join(WIZART_OUT_DIR, fileName));
+  return removed;
 }
 
 // ─── Accès Shopify (exécution uniquement) ───────────────────────────────────
